@@ -1,42 +1,19 @@
-<style>
-  /* ── Language Tabs (CSS-only, no JS) ── */
-  .lang-switch { display: flex; gap: 6px; margin: 16px 0 8px; }
-  .lang-switch label {
-    cursor: pointer; padding: 4px 14px; border-radius: 6px;
-    font-size: 13px; font-weight: 600; border: 1px solid #d0d5dd;
-    background: #fff; color: #667085; transition: 0.15s;
-    user-select: none;
-  }
-  .lang-switch label:hover { border-color: #6366f1; color: #4f46e5; }
-  input[name="lang"] { display: none; }
-  input#lang-zh:checked ~ .lang-switch label[for="lang-zh"],
-  input#lang-en:checked ~ .lang-switch label[for="lang-en"],
-  input#lang-ja:checked ~ .lang-switch label[for="lang-ja"] {
-    background: #4f46e5; border-color: #4f46e5; color: #fff;
-  }
-  .lang-content { display: none; }
-  input#lang-zh:checked ~ .lang-zh,
-  input#lang-en:checked ~ .lang-en,
-  input#lang-ja:checked ~ .lang-ja { display: block; }
-  /* default: EN */
-  #lang-en-default:checked ~ .lang-en { display: block; }
-</style>
 
-<input type="radio" name="lang" id="lang-en-default" checked style="display:none">
-<input type="radio" name="lang" id="lang-zh">
-<input type="radio" name="lang" id="lang-en">
-<input type="radio" name="lang" id="lang-ja">
+<h1 align="center">📝 CorpusForge <code>corpus</code></h1>
+<p align="center">
+  <strong>Full-stack automated corpus production</strong> — transcribe classroom lectures into structured, editable text corpora
+</p>
+<p align="center">
+  <img src="https://img.shields.io/badge/python-3.10+-blue" alt="Python">
+  <img src="https://img.shields.io/badge/framework-FastAPI-teal" alt="FastAPI">
+  <img src="https://img.shields.io/badge/frontend-Vanilla_JS-yellow" alt="Vanilla JS">
+  <img src="https://img.shields.io/badge/ASR-Faster--Whisper-green" alt="Faster-Whisper">
+  <img src="https://img.shields.io/badge/LLM-Ollama-orange" alt="Ollama">
+  <img src="https://img.shields.io/badge/test-18_pytest-f472b6" alt="18 tests">
+</p>
 
-<div class="lang-switch">
-  <label for="lang-zh">中 文</label>
-  <label for="lang-en">English</label>
-  <label for="lang-ja">日 本 語</label>
-</div>
-
-<!-- ═══════════════════════════════════════════════════════════════════ -->
-<!-- 中文                                                               -->
-<!-- ═══════════════════════════════════════════════════════════════════ -->
-<div class="lang-content lang-zh">
+<details>
+<summary>🇨🇳 中文</summary>
 
 <h1 align="center">📝 语料生产工作站 <code>corpus</code></h1>
 <p align="center">
@@ -294,12 +271,9 @@ pytest test/ -v      # 运行全部 18 个集成测试
 - **Claude Code + DeepSeek v4 Pro** — 这个项目是 AI 辅助开发的真实案例，18 个 Issue 全部由 AI 完成，没有一行代码是手写的。
 - **你** — 祝你有个开心的一天～ ☀️
 
-</div>
+</details>
 
-<!-- ═══════════════════════════════════════════════════════════════════ -->
-<!-- English                                                            -->
-<!-- ═══════════════════════════════════════════════════════════════════ -->
-<div class="lang-content lang-en">
+<details open><summary>🇬🇧 English</summary>
 
 <h1 align="center">📝 Corpus Production Workstation <code>corpus</code></h1>
 <p align="center">
@@ -557,12 +531,9 @@ pytest test/ -v      # Run all 18 integration tests
 - **Claude Code + DeepSeek v4 Pro** — This project is a real-world case study in AI-assisted development. All 18 issues were completed by AI — not a single line was hand-typed.
 - **You** — Have a wonderful day! ☀️
 
-</div>
+</details>
 
-<!-- ═══════════════════════════════════════════════════════════════════ -->
-<!-- 日本語                                                             -->
-<!-- ═══════════════════════════════════════════════════════════════════ -->
-<div class="lang-content lang-ja">
+<details><summary>🇯🇵 日本語</summary>
 
 <h1 align="center">📝 コーパス生産ワークステーション <code>corpus</code></h1>
 <p align="center">
@@ -820,4 +791,4 @@ pytest test/ -v      # 全 18 統合テストを実行
 - **Claude Code + DeepSeek v4 Pro** — このプロジェクトは AI 支援開発の実例です。18 のイシューすべてが AI によって完了され、一行たりとも手書きされていません。
 - **あなたへ** — 素敵な一日を！☀️
 
-</div>
+</details>
