@@ -1,0 +1,36 @@
+# Python bytecode cache
+__pycache__/
+*.py[cod]
+*.pyo
+
+# pytest
+.pytest_cache/
+
+# IDE
+.vscode/
+.idea/
+
+# SQLite database (runtime-generated, contains user data)
+*.db
+
+# Runtime artifacts
+.server.pid
+
+# Temporary audio files (ASR intermediates)
+tmp/*.wav
+
+# Video source files (large binaries)
+videos/*.mp4
+
+# Claude local settings (user-specific, not project-shared)
+.claude/settings.local.json
+CLAUDE.md
+CONTEXT.md
+
+# Internal design docs & issue drafts
+docs/
+.scratch/
+
+# OS
+.DS_Store
+Thumbs.db
