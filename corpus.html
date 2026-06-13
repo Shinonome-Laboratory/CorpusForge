@@ -1,0 +1,2707 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>转写段落处理</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        fontFamily: {
+          sans: ['Inter', 'Noto Sans SC', 'Noto Sans JP', 'system-ui', 'sans-serif'],
+          mono: ['JetBrains Mono', 'Fira Code', 'Consolas', 'monospace'],
+        },
+        colors: {
+          accent: { 50:'#eef2ff',100:'#e0e7ff',200:'#c7d2fe',300:'#a5b4fc',400:'#818cf8',500:'#6366f1',600:'#4f46e5',700:'#4338ca',800:'#3730a3',900:'#312e81' },
+          surface: { 50:'#f8fafc',100:'#f1f5f9',200:'#e2e8f0',300:'#cbd5e1',400:'#94a3b8',500:'#64748b',600:'#475569',700:'#334155',800:'#1e293b',900:'#0f172a' },
+        },
+        boxShadow: {
+          'card': '0 1px 3px 0 rgba(0,0,0,.04), 0 1px 2px -1px rgba(0,0,0,.06)',
+          'fab': '0 4px 14px -4px rgba(99,102,241,.35)',
+          'fab-hover': '0 8px 20px -4px rgba(99,102,241,.45)',
+          'toast': '0 20px 60px -12px rgba(0,0,0,.25)',
+        },
+      }
+    }
+  }
+</script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;650&family=Noto+Sans+SC:wght@400;500;600&family=Noto+Sans+JP:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap');
+
+  * { scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }
+  ::-webkit-scrollbar { width: 5px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+
+  body { font-family: 'Inter', 'Noto Sans SC', 'Noto Sans JP', system-ui, sans-serif; background: #f8fafc; }
+
+  /* Console */
+  .console {
+    background: #0b1120;
+    background-image: radial-gradient(ellipse at 50% 0%, rgba(99,102,241,.06) 0%, transparent 70%);
+    color: #94a3b8;
+    font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+    font-size: 11.5px;
+    line-height: 1.7;
+    overflow-y: auto;
+  }
+  .console .info  { color: #7dd3fc; }
+  .console .asr   { color: #c4b5fd; }
+  .console .success { color: #86efac; }
+  .console .error { color: #fca5a5; font-weight: 600; }
+  .console .dim   { color: #475569; }
+  .console .cursor { display: inline-block; width: 8px; height: 14px; background: #6366f1; animation: blink 1s step-end infinite; vertical-align: text-bottom; margin-left: 2px; }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+
+  /* Sentence rows */
+  .sentence {
+    cursor: pointer;
+    padding: 4px 10px;
+    border-left: 2px solid transparent;
+    transition: all 0.15s ease;
+    border-radius: 0 6px 6px 0;
+    margin: 1px 4px;
+  }
+  .sentence:hover { background: #f1f5f9; border-left-color: #cbd5e1; }
+  .sentence.active { background: #eef2ff; border-left-color: #6366f1; color: #3730a3; }
+  .sentence.active .timecode { color: #6366f1; font-weight: 500; }
+  .timecode { font-variant-numeric: tabular-nums; }
+
+  /* Paragraph cards */
+  .paragraph-card {
+    transition: all 0.25s ease;
+    border: 1px solid #e2e8f0;
+  }
+  .paragraph-card:hover { box-shadow: 0 4px 12px -2px rgba(0,0,0,.08); }
+  .paragraph-card.flash {
+    border-color: #818cf8 !important;
+    box-shadow: 0 0 0 4px rgba(99,102,241,.12), 0 4px 16px -4px rgba(99,102,241,.2) !important;
+    animation: flashPulse 0.6s ease-out;
+  }
+  @keyframes flashPulse { 0% { box-shadow: 0 0 0 10px rgba(99,102,241,.25); } 100% { box-shadow: 0 0 0 4px rgba(99,102,241,.12); } }
+
+  /* Contenteditable */
+  .editable-area:focus { background: #fafbff; border-radius: 6px; box-shadow: inset 0 0 0 1.5px rgba(99,102,241,.2); outline: none; }
+
+  /* Sentence entry text editing */
+  .sentence-entry [contenteditable] {
+    outline: none;
+    border-radius: 4px;
+    padding: 1px 4px;
+    transition: box-shadow 0.15s ease;
+  }
+  .sentence-entry [contenteditable]:focus {
+    background: #fafbff;
+    box-shadow: inset 0 0 0 1.5px rgba(99,102,241,.35), 0 0 0 3px rgba(99,102,241,.08);
+    outline: none;
+  }
+
+  /* Sentence entries inside paragraph cards */
+  .sentence-entry {
+    display: flex; align-items: flex-start; gap: 6px;
+    padding: 3px 6px; border-radius: 4px;
+    font-size: 12px; color: #334155; line-height: 1.6;
+    transition: background 0.12s ease;
+  }
+  .sentence-entry:hover { background: #f8fafc; }
+  .drag-handle {
+    cursor: grab; color: #94a3b8; font-size: 13px;
+    line-height: 1; user-select: none; flex-shrink: 0; margin-top: 1px;
+  }
+  .drag-handle:active { cursor: grabbing; }
+
+  /* Drag-and-drop visual feedback */
+  .paragraph-card.drag-over {
+    border-color: #818cf8 !important;
+    box-shadow: 0 0 0 3px rgba(99,102,241,.2), 0 4px 16px -4px rgba(99,102,241,.25) !important;
+    transition: all 0.15s ease;
+  }
+  .paragraph-card.dragging {
+    opacity: 0.4;
+    transition: opacity 0.15s ease;
+  }
+  .sentence-entry.dragging-source {
+    opacity: 0.3;
+  }
+
+  /* Toast */
+  .toast {
+    animation: toastIn .35s cubic-bezier(.16,1,.3,1), toastOut .25s 1.65s cubic-bezier(.4,0,.6,1) forwards;
+    backdrop-filter: blur(20px);
+    background: rgba(15,23,42,.92);
+  }
+  @keyframes toastIn  { from { opacity: 0; transform: translateY(16px) scale(.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
+  @keyframes toastOut { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(-8px) scale(.97); } }
+
+  /* Status dots */
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .status-dot.done       { background: #22c55e; box-shadow: 0 0 6px rgba(34,197,94,.4); }
+  .status-dot.processing { background: #f59e0b; box-shadow: 0 0 8px rgba(245,158,11,.5); animation: softPulse 1.4s ease-in-out infinite; }
+  .status-dot.pending    { background: #94a3b8; }
+  .status-dot.failed     { background: #ef4444; box-shadow: 0 0 6px rgba(239,68,68,.35); }
+  @keyframes softPulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.45;transform:scale(.75)} }
+
+  /* Shimmer animation for processing progress bar */
+  @keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
+  .shimmer-bar { position: relative; overflow: hidden; }
+  .shimmer-fill {
+    width: 100%; height: 100%;
+    background: linear-gradient(90deg, #6366f1 25%, #818cf8 37%, #6366f1 50%);
+    background-size: 200% 100%;
+    animation: shimmer 1.8s ease-in-out infinite;
+    border-radius: 9999px;
+  }
+
+  /* Video list item */
+  .video-item {
+    transition: all 0.15s ease;
+    border-left: 2px solid transparent;
+  }
+  .video-item:hover { background: #f8fafc; }
+  .video-item.active { background: #eef2ff; border-left-color: #6366f1; }
+
+  /* Nav tabs */
+  .nav-tab {
+    transition: all 0.15s ease;
+    border-bottom: 2px solid transparent;
+    padding: 6px 16px;
+    font-size: 13px;
+    font-weight: 500;
+    color: #64748b;
+    cursor: pointer;
+  }
+  .nav-tab:hover { color: #334155; background: #f8fafc; }
+  .nav-tab.active { color: #4f46e5; border-bottom-color: #6366f1; }
+
+  /* DB file list item */
+  .file-item {
+    cursor: pointer;
+    padding: 6px 10px;
+    border-radius: 6px;
+    transition: all 0.12s ease;
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .file-item:hover { background: #f1f5f9; }
+  .file-item.selected { background: #eef2ff; color: #3730a3; font-weight: 500; }
+
+  /* JSON viewer */
+  .json-viewer {
+    font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+    font-size: 11.5px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+
+  /* Select & input */
+  select { appearance: none; background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3e%3c/svg%3e"); background-position: right 6px center; background-repeat: no-repeat; background-size: 16px; padding-right: 26px; }
+  select:focus { outline: none; }
+/* Insert-between rows */
+.insert-between {
+  display: flex; align-items: center; height: 24px;
+  margin: 2px 0; opacity: 1;
+  cursor: default;
+}
+.insert-line { flex: 1; height: 1.5px; background: #cbd5e1; }
+.insert-between:hover .insert-line { background: #818cf8; }
+.insert-btn {
+  width: 24px; height: 24px; border-radius: 50%;
+  background: #eef2ff; border: 1.5px solid #c7d2fe;
+  color: #6366f1; font-size: 18px; font-weight: 600; line-height: 1;
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0; cursor: pointer; padding: 0; margin: 0 8px;
+  transition: all 0.15s ease;
+}
+.insert-between:hover .insert-btn {
+  background: #6366f1; color: white;
+  border-color: #6366f1;
+  box-shadow: 0 0 0 3px rgba(99,102,241,.2);
+}
+
+/* Delete paragraph button */
+.paragraph-card .delete-para-btn {
+  opacity: 0; width: 22px; height: 22px; border-radius: 50%;
+  background: transparent; border: none;
+  color: #94a3b8; font-size: 16px; line-height: 1;
+  cursor: pointer; display: flex; align-items: center;
+  justify-content: center; flex-shrink: 0; padding: 0;
+  transition: all 0.15s ease; margin-left: 4px;
+}
+.paragraph-card:hover .delete-para-btn { opacity: 1; }
+.delete-para-btn:hover { background: #fef2f2; color: #ef4444; }
+
+/* Empty paragraph placeholder */
+.paragraph-card-empty { border-style: dashed; border-color: #cbd5e1; background: #fafbfc; }
+.paragraph-card-empty:hover { border-color: #94a3b8; }
+.empty-placeholder {
+  font-size: 11px; color: #94a3b8;
+  text-align: center; padding: 12px 16px;
+  border: 1px dashed #e2e8f0; border-radius: 8px; font-style: italic;
+}
+
+</style>
+</head>
+<body class="h-screen flex flex-col">
+
+<!-- ═══════════════════════════════════════════════ -->
+<!-- TOP NAVIGATION BAR                              -->
+<!-- ═══════════════════════════════════════════════ -->
+<nav class="bg-white border-b border-gray-100 px-5 py-0 flex items-center shrink-0 shadow-sm z-20" style="height:44px;">
+  <!-- Brand -->
+  <div class="flex items-center gap-2.5 mr-8">
+    <div class="w-2 h-2 rounded-full bg-accent-500"></div>
+    <span class="font-semibold text-surface-800 tracking-tight text-[14px]" data-i18n="brand">转写段落处理</span>
+  </div>
+  <!-- Nav tabs -->
+  <div class="flex-1"></div>
+  <div class="flex items-center h-full">
+    <div class="nav-tab active h-full flex items-center" data-page="workbench" data-i18n="tab_workbench">工作台</div>
+    <div class="nav-tab h-full flex items-center" data-page="dashboard" data-i18n="tab_dashboard">数据库看板</div>
+    <div class="nav-tab h-full flex items-center" data-page="dbviewer" data-i18n="tab_dbviewer">DB Viewer</div>
+    <div class="nav-tab h-full flex items-center" data-page="custom" data-i18n="tab_custom">扩展</div>
+  </div>
+  <div class="flex-1"></div>
+  <!-- Lang switch: click to cycle zh→en→ja→zh -->
+  <button id="lang-switch" class="border border-gray-200 rounded-md px-2.5 py-1 text-xs bg-gray-50 hover:border-gray-300 transition-colors cursor-pointer">中文</button>
+</nav>
+
+<!-- ═══════════════════════════════════════════════ -->
+<!-- PAGE: WORKBENCH (visible by default)           -->
+<!-- ═══════════════════════════════════════════════ -->
+<div id="page-workbench" class="flex-1 flex flex-col overflow-hidden">
+
+  <!-- Main: Sidebar + Dual Pane -->
+  <div class="flex flex-1 overflow-hidden">
+
+    <!-- Left Sidebar: Settings + Video List (260px) -->
+    <aside class="w-[260px] bg-white border-r border-gray-100 shrink-0 flex flex-col overflow-hidden">
+
+      <!-- ── Settings Cards (collapsible) ── -->
+      <div class="border-b border-gray-100 shrink-0">
+        <div class="flex items-center px-3 py-2 cursor-pointer hover:bg-surface-50 transition-colors" id="sidebar-settings-toggle">
+          <span class="w-1.5 h-1.5 rounded-full bg-accent-500 mr-2"></span>
+          <span class="text-[10px] font-semibold text-surface-500 uppercase tracking-wider flex-1" data-i18n="settings_title">模型设置</span>
+          <span class="text-surface-400 text-[9px]" id="sidebar-settings-icon" data-i18n="settings_collapse">收起 ▲</span>
+        </div>
+        <div class="px-2.5 pb-2.5 space-y-2" id="sidebar-settings-body">
+          <!-- Whisper -->
+          <div class="bg-purple-50/50 rounded-lg p-2 border border-purple-100">
+            <div class="text-[9px] font-semibold text-purple-600 mb-1.5 uppercase tracking-wide flex items-center gap-1.5">
+              <span class="w-1 h-1 rounded-full bg-purple-500"></span>Whisper
+            </div>
+            <label class="block text-[9px] text-surface-400 mb-0.5 ml-0.5" data-i18n="settings_model">模型</label>
+            <select id="whisper-model" data-config-key="asr_model_size" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white mb-1.5" onchange="autoSaveConfig(this)">
+              <option value="tiny">tiny</option><option value="base">base</option><option value="small">small</option><option value="medium">medium</option><option value="large-v3">large-v3</option>
+            </select>
+            <label class="block text-[9px] text-surface-400 mb-0.5 ml-0.5" data-i18n="settings_device">设备</label>
+            <select id="whisper-device" data-config-key="asr_device" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white mb-1.5" onchange="autoSaveConfig(this)">
+              <option value="auto">auto</option><option value="cuda">cuda</option><option value="cpu">cpu</option>
+            </select>
+            <label class="block text-[9px] text-surface-400 mb-0.5 ml-0.5" data-i18n="settings_language">语言</label>
+            <select id="whisper-language" data-config-key="asr_language" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white" onchange="autoSaveConfig(this)">
+              <option value="auto">auto</option><option value="zh">zh</option><option value="en">en</option><option value="ja">ja</option>
+            </select>
+          </div>
+
+          <!-- LLM -->
+          <div class="bg-green-50/50 rounded-lg p-2 border border-green-100">
+            <div class="text-[9px] font-semibold text-green-600 mb-1.5 uppercase tracking-wide flex items-center gap-1.5">
+              <span class="w-1 h-1 rounded-full bg-green-500"></span>LLM
+            </div>
+            <label class="block text-[9px] text-surface-400 mb-0.5 ml-0.5" data-i18n="settings_model_name">模型名</label>
+            <div class="flex items-center gap-1 mb-1.5">
+              <select id="llm-model" data-config-key="llm_model" class="flex-1 border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white font-mono" onchange="autoSaveConfig(this)">
+                <option value="qwen2.5:14b-instruct">qwen2.5:14b</option>
+              </select>
+              <button class="text-[9px] px-1.5 py-0.5 text-surface-400 hover:text-surface-600 hover:bg-gray-100 rounded transition-colors shrink-0" data-i18n-placeholder="settings_refresh_models" title="刷新模型列表" onclick="refreshOllamaModels(); return false;">↻</button>
+            </div>
+            <label class="block text-[9px] text-surface-400 mb-0.5 ml-0.5" data-i18n="settings_endpoint">端点</label>
+            <input id="llm-endpoint" data-config-key="llm_endpoint" type="text" value="http://localhost:11434" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white font-mono mb-1.5" onchange="autoSaveConfig(this)">
+            <label class="block text-[9px] text-surface-400 mb-0.5 ml-0.5" data-i18n="settings_temperature">温度 (<span id="sidebar-temp-val">0.0</span>)</label>
+            <input type="range" id="sidebar-temp-slider" data-config-key="llm_temperature" value="0" min="0" max="2" step="0.1" class="w-full accent-green-500 h-1 mb-1.5" oninput="document.getElementById('sidebar-temp-val').textContent=parseFloat(this.value).toFixed(1);autoSaveConfig(this)">
+            <div class="flex items-center justify-between mb-0.5 ml-0.5">
+              <span class="text-[9px] text-surface-400" data-i18n="settings_prompt">提示词</span>
+              <button class="text-[9px] px-1.5 py-0.5 bg-green-500 text-white rounded hover:bg-green-600 transition-colors font-medium" onclick="editPromptSidebar()" data-i18n="settings_edit_prompt">编辑</button>
+            </div>
+            <div class="text-[9px] text-surface-500 bg-white border border-gray-200 rounded-md px-2 py-1.5 leading-relaxed line-clamp-3 font-mono" id="sidebar-prompt-preview">You are a classroom discourse analyst. Below is an ASR transcript...</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── Video List ── -->
+      <div class="px-4 py-2.5 border-b border-gray-100 text-[11px] font-semibold text-surface-400 uppercase tracking-wider flex items-center justify-between">
+        <span data-i18n="video_list_title">视频列表</span> <span class="text-surface-300 text-[10px] font-normal" id="workbench-video-count">0</span>
+      </div>
+      <div class="flex-1 overflow-y-auto py-1" id="video-list">
+        <!-- Dynamically populated by JS -->
+      </div>
+      <div class="p-2.5 border-t border-gray-100">
+        <input type="file" id="video-upload-input" accept=".mp4" class="hidden" />
+        <button id="video-upload-btn" class="w-full py-2 text-xs font-medium border-2 border-dashed border-gray-200 rounded-lg text-surface-400 hover:border-accent-300 hover:text-accent-500 transition-all hover:bg-accent-50/50">
+          <span data-i18n="upload_btn">+ 上传视频</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Center: Dual Pane -->
+    <div class="flex-1 flex overflow-hidden bg-surface-50" id="dual-pane">
+
+      <!-- Left Pane: ASR (top) + Video (bottom) -->
+      <div class="flex flex-col bg-white overflow-hidden" style="width:40%;" id="left-pane">
+        <!-- ASR Sentences -->
+        <div class="overflow-y-auto" style="flex:1;" id="sentence-list">
+          <div class="px-3 py-2 border-b border-gray-100 bg-surface-50/80 backdrop-blur text-[10px] text-surface-400 uppercase tracking-wider font-semibold sticky top-0 z-10 flex items-center gap-2">
+            <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z"/></svg>
+            <span data-i18n="asr_header">Transcription</span>
+          </div>
+          <!-- Sentences loaded dynamically from API -->
+        </div>
+        <!-- Horizontal Resizer -->
+        <div style="height:10px;min-height:10px;background:#e2e8f0;cursor:row-resize;display:flex;align-items:center;justify-content:center;flex-shrink:0;z-index:20;" id="resizer-h" title="">
+          <div style="width:40px;height:3px;background:#94a3b8;border-radius:2px;"></div>
+        </div>
+
+        <!-- Video Player (below ASR) -->
+        <div class="overflow-hidden border-t border-gray-100 bg-surface-950 relative" style="height:200px;" id="video-panel">
+          <video id="workbench-video" class="w-full h-full object-contain" controls
+            preload="metadata">
+          </video>
+          <div class="absolute bottom-0 left-0 right-0 pointer-events-none" id="video-time-display">
+            <div class="flex items-center gap-2 px-3 py-1.5 text-white text-[10px] font-mono tabular-nums bg-gradient-to-t from-black/70 to-transparent">
+              <span id="video-current-time">00:00</span>
+              <span class="opacity-50">/</span>
+              <span id="video-duration">00:00</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Vertical Resizer -->
+      <div style="width:10px;min-width:10px;background:#e2e8f0;cursor:col-resize;display:flex;align-items:center;justify-content:center;flex-shrink:0;z-index:20;" id="resizer-v" title="">
+        <div style="width:3px;height:40px;background:#94a3b8;border-radius:2px;"></div>
+      </div>
+
+      <!-- Right Pane: Paragraph Cards -->
+      <div class="flex flex-col overflow-hidden bg-surface-50" style="flex:1;" id="right-pane">
+        <div class="px-4 py-2 border-b border-gray-100 bg-white/70 backdrop-blur text-[10px] text-surface-400 uppercase tracking-wider font-semibold shrink-0 flex items-center gap-2">
+          <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25H12"/></svg>
+          <span data-i18n="para_header">段落</span>
+        </div>
+        <div class="flex-1 overflow-y-auto p-4 space-y-3" id="paragraph-list">
+          <div class="text-center text-[11px] text-surface-400 py-12" id="paragraph-list-placeholder" data-i18n="select_done_video_hint">
+            请选择一个已完成视频查看段落
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Console (250px) -->
+  <div class="console border-t border-surface-800/50 shrink-0 flex flex-col" style="height:250px" id="console">
+    <!-- Progress bar -->
+    <div class="shrink-0 px-4 pt-2.5 pb-1.5 border-b border-surface-800/30" id="console-progress-bar" style="display:none;">
+      <div class="flex items-center justify-between mb-1">
+        <span class="text-[10px] font-semibold text-accent-300 tracking-wide" id="console-stage-label" data-i18n="stage_ffmpeg">准备中…</span>
+        <span class="text-[10px] text-accent-300 font-mono tabular-nums" id="console-percent">0%</span>
+      </div>
+      <div class="h-1.5 bg-surface-800 rounded-full overflow-hidden">
+        <div class="h-full rounded-full transition-all duration-200 ease-out" id="console-progress-fill"
+             style="width:0%;background:linear-gradient(90deg,#6366f1,#818cf8,#a5b4fc);"></div>
+      </div>
+    </div>
+    <!-- Log lines -->
+    <div class="flex-1 overflow-y-auto px-4 py-2 flex flex-col gap-px" id="console-lines">
+      <div class="dim"><span data-i18n="console_waiting">等待任务…</span> <span class="cursor"></span></div>
+    </div>
+  </div>
+
+  <!-- Hidden prompt storage -->
+  <textarea id="llm-prompt" style="display:none;">Group the ASR sentences below into paragraphs by topic coherence.
+Consecutive sentences on the same topic -> merge.
+Topic shift -> split.
+
+Output ONLY a JSON array. No other text.
+Format: [{"paragraph_index":1,"sentence_indices":[1,2]},...]
+
+ASR sentences:</textarea>
+
+  <!-- Save FAB -->
+  <div class="fixed bottom-[270px] right-6 z-30">
+    <button id="save-btn" class="bg-accent-500 hover:bg-accent-600 text-white px-5 py-2.5 rounded-xl shadow-fab hover:shadow-fab-hover font-medium text-[13px] transition-all active:scale-[.97] flex items-center gap-2">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5"/></svg>
+      <span data-i18n="save_btn">保存同步</span>
+    </button>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════ -->
+<!-- PAGE: DATABASE DASHBOARD (hidden by default)   -->
+<!-- ═══════════════════════════════════════════════ -->
+<div id="page-dashboard" class="flex-1 flex flex-col overflow-hidden" style="display:none;">
+
+  <!-- Top Stats Bar -->
+  <div class="bg-white border-b border-gray-100 px-4 py-2 flex items-center gap-3 text-[11px] shrink-0">
+    <span class="font-semibold text-surface-600 uppercase tracking-wide text-[10px]" data-i18n="dashboard_title">数据库看板</span>
+    <span class="text-surface-300">|</span>
+    <span class="text-surface-400">SQLite · <span id="dashboard-db-path">corpus.db</span></span>
+    <span class="flex-1"></span>
+    <span class="text-surface-400 text-[10px]" id="dashboard-stats" data-i18n="dashboard_loading">加载中...</span>
+  </div>
+
+  <!-- Main: Left Video Selector + Right Editors -->
+  <div class="flex-1 flex overflow-hidden">
+
+    <!-- Left: Video Selector (260px) -->
+    <aside class="w-[260px] bg-white border-r border-gray-100 shrink-0 flex flex-col overflow-hidden">
+      <div class="px-4 py-2.5 border-b border-gray-100 text-[11px] font-semibold text-surface-400 uppercase tracking-wider flex items-center justify-between">
+        <span data-i18n="video_list_title">视频列表</span> <span class="text-surface-300 text-[10px] font-normal" id="dashboard-video-count">0</span>
+      </div>
+      <div class="flex-1 overflow-y-auto py-1" id="dashboard-video-list">
+        <div class="px-4 py-8 text-center text-[10px] text-surface-300" data-i18n="dashboard_loading">加载中...</div>
+      </div>
+    </aside>
+
+    <!-- Right: JSON Editors (left ASR + right paragraphs) -->
+    <div class="flex-1 flex flex-col overflow-hidden bg-surface-50">
+
+      <!-- Editors row: left-right layout -->
+      <div class="flex-1 flex overflow-hidden" id="dashboard-editors">
+
+        <!-- ASR JSON Editor -->
+        <div class="flex flex-col overflow-hidden bg-white" style="flex:1;" id="dashboard-asr-pane">
+          <div class="px-3 py-2 border-b border-gray-100 text-[10px] font-semibold text-surface-400 uppercase tracking-wider flex items-center gap-2 shrink-0">
+            <span class="w-1.5 h-1.5 rounded-full bg-purple-500"></span>
+            <span data-i18n="asr_header">Transcription</span>
+          </div>
+          <div class="flex-1 overflow-y-auto p-3">
+            <div class="json-viewer text-surface-700 min-h-[120px]" id="dashboard-asr-json" contenteditable="true">[
+  { "sentence_index": 1, "start_time": 0.00, "end_time": 1.20, "text": "同学们好" },
+  { "sentence_index": 2, "start_time": 1.50, "end_time": 3.80, "text": "今天我们开始讲集合的概念" }
+]</div>
+          </div>
+        </div>
+
+        <!-- Vertical Resizer (ASR ↔ 段落) -->
+        <div style="width:10px;min-width:10px;background:#e2e8f0;cursor:col-resize;display:flex;align-items:center;justify-content:center;flex-shrink:0;z-index:20;" id="resizer-dashboard-v" title="">
+          <div style="width:3px;height:40px;background:#94a3b8;border-radius:2px;"></div>
+        </div>
+
+        <!-- Paragraph JSON Editor -->
+        <div class="flex flex-col overflow-hidden bg-white" style="flex:1;" id="dashboard-para-pane">
+          <div class="px-3 py-2 border-b border-gray-100 text-[10px] font-semibold text-surface-400 uppercase tracking-wider flex items-center gap-2 shrink-0">
+            <span class="w-1.5 h-1.5 rounded-full bg-green-500"></span>
+            <span data-i18n="para_header">段落</span>
+          </div>
+          <div class="flex-1 overflow-y-auto p-3">
+            <div class="json-viewer text-surface-700 min-h-[120px]" id="dashboard-para-json" contenteditable="true">[
+  { "paragraph_index": 1, "start_time": 0.00, "end_time": 25.40,
+    "text": "同学们好，今天我们开始讲集合的概念。" }
+]</div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Bottom Action Bar: Save + Export -->
+      <div class="border-t border-gray-100 p-2 flex items-center gap-2 bg-white shrink-0">
+        <div class="flex-1"></div>
+        <button id="dashboard-save-btn" class="text-[11px] px-4 py-1.5 bg-accent-500 text-white rounded-md hover:bg-accent-600 transition-colors font-medium flex items-center gap-1.5" onclick="saveDashboardEdits()">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5"/></svg>
+          <span data-i18n="dashboard_btn_save">保存修改</span>
+        </button>
+        <div class="relative group" id="dashboard-export-btn">
+          <button class="text-[11px] px-4 py-1.5 bg-green-50 text-green-600 rounded-md hover:bg-green-100 transition-colors font-medium flex items-center gap-1">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg>
+            <span data-i18n="dashboard_btn_export">导出 ▾</span>
+          </button>
+          <div class="absolute bottom-full right-0 bg-white border border-gray-200 rounded-lg shadow-lg py-1 hidden group-hover:block z-40 min-w-[140px]">
+            <div class="px-1.5 text-[9px] text-surface-300 uppercase tracking-wider" data-i18n="export_json_label">JSON</div>
+            <div class="px-3 py-1.5 text-[11px] hover:bg-gray-50 cursor-pointer text-surface-600" onclick="exportDashboardData('json','asr')" data-i18n="export_asr_sentences">└ 句子 (ASR)</div>
+            <div class="px-3 py-1.5 text-[11px] hover:bg-gray-50 cursor-pointer text-surface-600" onclick="exportDashboardData('json','paragraphs')" data-i18n="export_paragraphs">└ 段落 (Paragraphs)</div>
+            <div class="border-t border-gray-100 my-0.5"></div>
+            <div class="px-1.5 text-[9px] text-surface-300 uppercase tracking-wider" data-i18n="export_csv_label">CSV</div>
+            <div class="px-3 py-1.5 text-[11px] hover:bg-gray-50 cursor-pointer text-surface-600" onclick="exportDashboardData('csv','asr')" data-i18n="export_asr_sentences">└ 句子 (ASR)</div>
+            <div class="px-3 py-1.5 text-[11px] hover:bg-gray-50 cursor-pointer text-surface-600" onclick="exportDashboardData('csv','paragraphs')" data-i18n="export_paragraphs">└ 段落 (Paragraphs)</div>
+            <div class="border-t border-gray-100 my-0.5"></div>
+            <div class="px-1.5 text-[9px] text-surface-300 uppercase tracking-wider" data-i18n="export_excel_label">Excel</div>
+            <div class="px-3 py-1.5 text-[11px] hover:bg-gray-50 cursor-pointer text-surface-600" onclick="exportDashboardData('xlsx','asr')" data-i18n="export_asr_sentences">└ 句子 (ASR)</div>
+            <div class="px-3 py-1.5 text-[11px] hover:bg-gray-50 cursor-pointer text-surface-600" onclick="exportDashboardData('xlsx','paragraphs')" data-i18n="export_paragraphs">└ 段落 (Paragraphs)</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════ -->
+<!-- PAGE: DB VIEWER (hidden by default)            -->
+<!-- ═══════════════════════════════════════════════ -->
+<div id="page-dbviewer" class="flex-1 flex flex-col overflow-hidden" style="display:none;">
+  <iframe src="db-viewer.html" class="flex-1 border-0 w-full h-full"></iframe>
+</div>
+
+<!-- ═══════════════════════════════════════════════ -->
+<!-- PAGE: CUSTOM (blank extension page)          -->
+<!-- ═══════════════════════════════════════════════ -->
+<div id="page-custom" class="flex-1 flex flex-col overflow-hidden items-center justify-center bg-surface-50" style="display:none;">
+  <div class="text-center text-surface-300 select-none">
+    <div class="text-5xl mb-4">🧩</div>
+    <p class="text-sm font-medium text-surface-400" data-i18n="custom_placeholder">空白扩展页 — 自由添加功能</p>
+    <p class="text-[11px] text-surface-300 mt-1" data-i18n="custom_hint">编辑 corpus.html 中 id="page-custom" 的区块添加你的代码</p>
+  </div>
+</div>
+
+<!-- Toast Container -->
+<div id="toast-container" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 pointer-events-none"></div>
+
+<script>
+// ═══ I18N ═══════════════════════════════════════
+const I18N = {
+  zh: {
+    // nav
+    brand: "转写段落处理",
+    tab_workbench: "工作台",
+    tab_dashboard: "数据库看板",
+    tab_dbviewer: "DB Viewer",
+    tab_custom: "扩展",
+    // custom page
+    custom_placeholder: "空白扩展页 — 自由添加功能",
+    custom_hint: "编辑 corpus.html 中 id=\"page-custom\" 的区块添加你的代码",
+    // settings
+    settings_title: "模型设置",
+    settings_collapse: "收起 ▲",
+    settings_expand: "展开 ▼",
+    settings_model: "模型",
+    settings_device: "设备",
+    settings_language: "语言",
+    settings_model_name: "模型名",
+    settings_endpoint: "端点",
+    settings_temperature: "温度",
+    settings_prompt: "提示词",
+    settings_edit_prompt: "编辑",
+    settings_refresh_models: "刷新模型列表",
+    // video list
+    video_list_title: "视频列表",
+    upload_btn: "+ 上传视频",
+    no_videos: "暂无视频",
+    status_paragraphs: "{n} 段落",
+    status_queued: "排队中",
+    status_failed: "转写失败",
+    btn_start_transcribe: "开始转录",
+    btn_stop: "停止",
+    btn_delete: "删除",
+    btn_reprocess: "重跑",
+    btn_restart: "重新开始",
+    unnamed_video: "未命名视频",
+    // workbench
+    asr_header: "Transcription",
+    para_header: "段落",
+    select_video_hint: "请选择一个视频",
+    no_asr_sentences: "暂无 ASR 句子",
+    no_paragraph_data: "暂无段落数据",
+    select_done_video_hint: "请选择一个已完成视频查看段落",
+    para_label: "段落 #",
+    sentences_count: "{n} 句",
+    empty_para_hint: "空段落 — 拖入相邻段落的句子",
+    delete_para_title: "删除段落",
+    insert_para_title: "在此插入新段落",
+    at_least_one_para: "至少需要保留一个段落",
+    draft_confirm: "检测到未保存的编辑草稿。\n\n确定恢复草稿？\n取消将丢弃草稿。",
+    draft_restored: "📝 已恢复草稿",
+    save_btn: "保存同步",
+    // dashboard
+    dashboard_title: "数据库看板",
+    dashboard_loading: "加载中...",
+    dashboard_stats: "共 {videos} 视频 · {asr} ASR句子 · {para} 段落",
+    dashboard_asr_loading: "加载中...",
+    dashboard_btn_save: "保存修改",
+    dashboard_btn_export: "导出 ▾",
+    dashboard_select_video: "请先选择一个视频",
+    // export dropdown
+    export_json_label: "JSON",
+    export_csv_label: "CSV",
+    export_excel_label: "Excel",
+    export_asr_sentences: "└ 句子 (ASR)",
+    export_paragraphs: "└ 段落 (Paragraphs)",
+    // console
+    console_waiting: "等待任务…",
+    stage_ffmpeg: "FFmpeg 提取音频",
+    stage_whisper_load: "Whisper 加载模型",
+    stage_whisper_asr: "Whisper 语音识别",
+    stage_llm_prepare: "LLM 准备调用",
+    stage_llm_merge: "LLM 段落语义聚合",
+    stage_done: "处理完成",
+    sse_reconnecting: "SSE 连接断开，正在重连…",
+    config_loaded: "✓ 已从 API 加载配置",
+    config_api_unavailable: "⚠ 配置 API 不可用，使用本地默认值",
+    // toast
+    toast_upload_success: "✓ 上传成功",
+    toast_upload_fail: "⚠ 上传失败",
+    toast_saved_n: "✓ 已保存 {n} 个段落",
+    toast_save_fail: "⚠ 保存失败",
+    toast_save_network: "⚠ 保存失败，请检查网络连接",
+    toast_deleted: "已删除，相关 ASR/段落数据已清除",
+    toast_delete_fail: "⚠ 删除失败",
+    toast_process_start: "开始转录",
+    toast_process_fail: "⚠ 启动失败",
+    toast_reset_ok: "已重置，可重新处理",
+    toast_reset_fail: "⚠ 重置失败",
+    toast_stop_ok: "任务已停止",
+    toast_stop_fail: "⚠ 停止失败",
+    toast_json_error: "⚠ JSON 格式错误，请检查后重试",
+    toast_saved_db: "✓ 已保存到数据库",
+    toast_saved_local: "✓ 已保存到本地（API 不可用）",
+    toast_export_ok: "✓ 导出 {fmt} 成功",
+    toast_export_no_video: "⚠ 请先选择一个视频",
+    toast_export_json_error: "⚠ JSON 格式错误，无法导出",
+    toast_prompt_saved: "✓ 提示词已保存",
+    toast_prompt_empty: "⚠ 提示词不能为空",
+    toast_ollama_fail: "⚠ 无法连接 Ollama，保留当前模型名",
+    toast_select_video_first: "⚠ 请先选择一个视频",
+    toast_api_detail_fail: "⚠ /api/corpus/detail 不可用",
+    toast_api_videos_fail: "⚠ /api/corpus/videos 不可用",
+    // prompt editor
+    prompt_editor_title: "编辑段落聚合提示词",
+    prompt_editor_cancel: "取消",
+    prompt_editor_save: "保存提示词",
+    // Auto-save log
+    autosave_ok: "✓ 自动保存",
+    autosave_fail: "⚠ 自动保存失败，写入 localStorage",
+    // Ollama models loaded
+    ollama_models_loaded: "✓ 已加载 {n} 个 Ollama 模型",
+    ollama_models_fail: "⚠ 无法获取 Ollama 模型列表",
+    // common
+    word_paragraphs: "段落",
+    word_sentences_unit: "句",
+    word_second: "秒",
+  },
+  en: {
+    brand: "Transcription Paragraph Editor",
+    tab_workbench: "Workbench",
+    tab_dashboard: "Dashboard",
+    tab_dbviewer: "DB Viewer",
+    tab_custom: "Custom",
+    // custom page
+    custom_placeholder: "Blank extension page — add features freely",
+    custom_hint: 'Edit the block id="page-custom" in corpus.html to add your code',
+    settings_title: "Settings",
+    settings_collapse: "Collapse ▲",
+    settings_expand: "Expand ▼",
+    settings_model: "Model",
+    settings_device: "Device",
+    settings_language: "Language",
+    settings_model_name: "Model Name",
+    settings_endpoint: "Endpoint",
+    settings_temperature: "Temperature",
+    settings_prompt: "Prompt",
+    settings_edit_prompt: "Edit",
+    settings_refresh_models: "Refresh model list",
+    video_list_title: "Videos",
+    upload_btn: "+ Upload Video",
+    no_videos: "No videos",
+    status_paragraphs: "{n} paragraphs",
+    status_queued: "Queued",
+    status_failed: "Transcription failed",
+    btn_start_transcribe: "Start",
+    btn_stop: "Stop",
+    btn_delete: "Delete",
+    btn_reprocess: "Rerun",
+    btn_restart: "Restart",
+    unnamed_video: "Unnamed Video",
+    asr_header: "Transcription",
+    para_header: "Paragraphs",
+    select_video_hint: "Select a video",
+    no_asr_sentences: "No ASR sentences",
+    no_paragraph_data: "No paragraph data",
+    select_done_video_hint: "Select a completed video to view paragraphs",
+    para_label: "Paragraph #",
+    sentences_count: "{n} sentences",
+    empty_para_hint: "Empty — drag sentences from adjacent paragraphs",
+    delete_para_title: "Delete paragraph",
+    insert_para_title: "Insert new paragraph here",
+    at_least_one_para: "At least one paragraph must remain",
+    draft_confirm: "Unsaved draft detected.\n\nRestore draft?\nCancel will discard the draft.",
+    draft_restored: "📝 Draft restored",
+    save_btn: "Save",
+    dashboard_title: "Database Dashboard",
+    dashboard_loading: "Loading...",
+    dashboard_stats: "{videos} videos · {asr} ASR sentences · {para} paragraphs",
+    dashboard_asr_loading: "Loading...",
+    dashboard_btn_save: "Save Changes",
+    dashboard_btn_export: "Export ▾",
+    dashboard_select_video: "Please select a video first",
+    // export dropdown
+    export_json_label: "JSON",
+    export_csv_label: "CSV",
+    export_excel_label: "Excel",
+    export_asr_sentences: "└ Sentences (ASR)",
+    export_paragraphs: "└ Paragraphs",
+    console_waiting: "Waiting for tasks…",
+    stage_ffmpeg: "FFmpeg audio extraction",
+    stage_whisper_load: "Whisper loading model",
+    stage_whisper_asr: "Whisper ASR",
+    stage_llm_prepare: "LLM preparing",
+    stage_llm_merge: "LLM paragraph merge",
+    stage_done: "Processing complete",
+    sse_reconnecting: "SSE disconnected, reconnecting…",
+    config_loaded: "✓ Config loaded from API",
+    config_api_unavailable: "⚠ Config API unavailable, using defaults",
+    toast_upload_success: "✓ Upload successful",
+    toast_upload_fail: "⚠ Upload failed",
+    toast_saved_n: "✓ {n} paragraphs saved",
+    toast_save_fail: "⚠ Save failed",
+    toast_save_network: "⚠ Save failed, check network",
+    toast_deleted: "Deleted — ASR/paragraph data cleared",
+    toast_delete_fail: "⚠ Delete failed",
+    toast_process_start: "Processing started",
+    toast_process_fail: "⚠ Start failed",
+    toast_reset_ok: "Reset — ready to re-process",
+    toast_reset_fail: "⚠ Reset failed",
+    toast_stop_ok: "Task stopped",
+    toast_stop_fail: "⚠ Stop failed",
+    toast_json_error: "⚠ JSON format error, please check",
+    toast_saved_db: "✓ Saved to database",
+    toast_saved_local: "✓ Saved locally (API unavailable)",
+    toast_export_ok: "✓ Exported as {fmt}",
+    toast_export_no_video: "⚠ Please select a video first",
+    toast_export_json_error: "⚠ JSON format error, cannot export",
+    toast_prompt_saved: "✓ Prompt saved",
+    toast_prompt_empty: "⚠ Prompt cannot be empty",
+    toast_ollama_fail: "⚠ Cannot reach Ollama, keeping current model",
+    toast_select_video_first: "⚠ Please select a video first",
+    toast_api_detail_fail: "⚠ /api/corpus/detail unavailable",
+    toast_api_videos_fail: "⚠ /api/corpus/videos unavailable",
+    prompt_editor_title: "Edit Paragraph Merge Prompt",
+    prompt_editor_cancel: "Cancel",
+    prompt_editor_save: "Save Prompt",
+    autosave_ok: "✓ Auto-saved",
+    autosave_fail: "⚠ Auto-save failed, saved to localStorage",
+    ollama_models_loaded: "✓ Loaded {n} Ollama models",
+    ollama_models_fail: "⚠ Cannot fetch Ollama model list",
+    word_paragraphs: "paragraphs",
+    word_sentences_unit: "sentences",
+    word_second: "s",
+  },
+  ja: {
+    brand: "書き起こし段落エディタ",
+    tab_workbench: "ワークベンチ",
+    tab_dashboard: "ダッシュボード",
+    tab_dbviewer: "DB Viewer",
+    tab_custom: "拡張",
+    // custom page
+    custom_placeholder: "空白の拡張ページ — 自由に機能を追加",
+    custom_hint: 'corpus.html の id="page-custom" ブロックを編集してコードを追加',
+    settings_title: "モデル設定",
+    settings_collapse: "閉じる ▲",
+    settings_expand: "開く ▼",
+    settings_model: "モデル",
+    settings_device: "デバイス",
+    settings_language: "言語",
+    settings_model_name: "モデル名",
+    settings_endpoint: "エンドポイント",
+    settings_temperature: "温度",
+    settings_prompt: "プロンプト",
+    settings_edit_prompt: "編集",
+    settings_refresh_models: "モデル一覧を更新",
+    video_list_title: "動画一覧",
+    upload_btn: "+ 動画アップロード",
+    no_videos: "動画なし",
+    status_paragraphs: "{n} 段落",
+    status_queued: "待機中",
+    status_failed: "書き起こし失敗",
+    btn_start_transcribe: "開始",
+    btn_stop: "停止",
+    btn_delete: "削除",
+    btn_reprocess: "再実行",
+    btn_restart: "再開",
+    unnamed_video: "無名の動画",
+    asr_header: "Transcription",
+    para_header: "段落",
+    select_video_hint: "動画を選択してください",
+    no_asr_sentences: "ASR 文章なし",
+    no_paragraph_data: "段落データなし",
+    select_done_video_hint: "完了した動画を選択して段落を表示",
+    para_label: "段落 #",
+    sentences_count: "{n} 文",
+    empty_para_hint: "空の段落 — 隣の段落から文章をドラッグ",
+    delete_para_title: "段落を削除",
+    insert_para_title: "ここに新しい段落を挿入",
+    at_least_one_para: "少なくとも1つの段落が必要です",
+    draft_confirm: "未保存の編集下書きがあります。\n\n下書きを復元しますか？\nキャンセルすると下書きは破棄されます。",
+    draft_restored: "📝 下書きを復元しました",
+    save_btn: "保存",
+    dashboard_title: "データベース看板",
+    dashboard_loading: "読み込み中...",
+    dashboard_stats: "全 {videos} 動画 · {asr} ASR文 · {para} 段落",
+    dashboard_asr_loading: "読み込み中...",
+    dashboard_btn_save: "変更を保存",
+    dashboard_btn_export: "エクスポート ▾",
+    dashboard_select_video: "先に動画を選択してください",
+    // export dropdown
+    export_json_label: "JSON",
+    export_csv_label: "CSV",
+    export_excel_label: "Excel",
+    export_asr_sentences: "└ 文 (ASR)",
+    export_paragraphs: "└ 段落",
+    console_waiting: "タスク待機中…",
+    stage_ffmpeg: "FFmpeg 音声抽出",
+    stage_whisper_load: "Whisper モデル読込",
+    stage_whisper_asr: "Whisper 音声認識",
+    stage_llm_prepare: "LLM 準備中",
+    stage_llm_merge: "LLM 段落結合",
+    stage_done: "処理完了",
+    sse_reconnecting: "SSE 接続断、再接続中…",
+    config_loaded: "✓ APIから設定を読み込みました",
+    config_api_unavailable: "⚠ 設定APIが利用不可、デフォルト値を使用",
+    toast_upload_success: "✓ アップロード成功",
+    toast_upload_fail: "⚠ アップロード失敗",
+    toast_saved_n: "✓ {n} 段落を保存しました",
+    toast_save_fail: "⚠ 保存失敗",
+    toast_save_network: "⚠ 保存失敗、ネットワークを確認",
+    toast_deleted: "削除しました — ASR/段落データを消去",
+    toast_delete_fail: "⚠ 削除失敗",
+    toast_process_start: "処理を開始しました",
+    toast_process_fail: "⚠ 開始失敗",
+    toast_reset_ok: "リセット完了 — 再処理可能",
+    toast_reset_fail: "⚠ リセット失敗",
+    toast_stop_ok: "タスクを停止しました",
+    toast_stop_fail: "⚠ 停止失敗",
+    toast_json_error: "⚠ JSON形式エラー、確認してください",
+    toast_saved_db: "✓ データベースに保存しました",
+    toast_saved_local: "✓ ローカルに保存しました（API利用不可）",
+    toast_export_ok: "✓ {fmt} でエクスポート完了",
+    toast_export_no_video: "⚠ 先に動画を選択してください",
+    toast_export_json_error: "⚠ JSON形式エラー、エクスポート不可",
+    toast_prompt_saved: "✓ プロンプトを保存しました",
+    toast_prompt_empty: "⚠ プロンプトは空にできません",
+    toast_ollama_fail: "⚠ Ollamaに接続不可、現在のモデルを維持",
+    toast_select_video_first: "⚠ 先に動画を選択してください",
+    toast_api_detail_fail: "⚠ /api/corpus/detail 利用不可",
+    toast_api_videos_fail: "⚠ /api/corpus/videos 利用不可",
+    prompt_editor_title: "段落結合プロンプト編集",
+    prompt_editor_cancel: "キャンセル",
+    prompt_editor_save: "プロンプトを保存",
+    autosave_ok: "✓ 自動保存",
+    autosave_fail: "⚠ 自動保存失敗、localStorageに保存",
+    ollama_models_loaded: "✓ {n} 個のOllamaモデルを読み込み",
+    ollama_models_fail: "⚠ Ollamaモデル一覧を取得できません",
+    word_paragraphs: "段落",
+    word_sentences_unit: "文",
+    word_second: "秒",
+  }
+};
+
+// 从 localStorage 恢复语言偏好
+let currentLang = (function() {
+  const saved = localStorage.getItem('ui_lang');
+  return (saved && I18N[saved]) ? saved : 'zh';
+})();
+
+function t(key, vars) {
+  let s = (I18N[currentLang] && I18N[currentLang][key]) || key;
+  if (vars) Object.keys(vars).forEach(k => s = s.replace(`{${k}}`, vars[k]));
+  return s;
+}
+
+// 语言标签映射
+const LANG_LABELS = { zh: '中文', en: 'English', ja: '日本語' };
+const LANG_ORDER = ['zh', 'en', 'ja'];
+
+// 初始化语言按钮
+(function() {
+  const btn = document.getElementById('lang-switch');
+  if (btn) btn.textContent = LANG_LABELS[currentLang] || '中文';
+  document.documentElement.lang = currentLang;
+})();
+
+// 语言切换处理
+document.getElementById('lang-switch').addEventListener('click', function() {
+  const idx = LANG_ORDER.indexOf(currentLang);
+  currentLang = LANG_ORDER[(idx + 1) % LANG_ORDER.length];
+  localStorage.setItem('ui_lang', currentLang);
+  document.documentElement.lang = currentLang;
+  this.textContent = LANG_LABELS[currentLang];
+  // 更新所有 data-i18n 元素
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    const key = el.getAttribute('data-i18n');
+    if (['INPUT','TEXTAREA'].includes(el.tagName)) return;
+    el.textContent = t(key);
+  });
+  // 更新 placeholder
+  document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
+    const key = el.getAttribute('data-i18n-placeholder');
+    el.placeholder = t(key);
+  });
+  // 重新渲染动态内容
+  refreshUI();
+});
+
+// 全局刷新：根据当前页面重绘动态内容
+function refreshUI() {
+  // 刷新视频列表（工作台侧栏）
+  if (workbenchVideoList.length > 0) {
+    const listEl = document.getElementById('video-list');
+    listEl.innerHTML = '';
+    workbenchVideoList.forEach(v => listEl.appendChild(renderWorkbenchVideoItem(v)));
+    if (workbenchSelectedVideoId) {
+      const selItem = listEl.querySelector(`.video-item[data-video="${workbenchSelectedVideoId}"]`);
+      if (selItem) selItem.classList.add('active');
+    }
+  }
+  // 刷新段落卡片
+  if (workbenchDetailCache.data && workbenchDetailCache.data.paragraphs) {
+    refreshParagraphCards();
+  }
+  // 刷新看板
+  if (dashboardVideoList.length > 0) {
+    const dvList = document.getElementById('dashboard-video-list');
+    dvList.innerHTML = '';
+    dashboardVideoList.forEach(v => {
+      const statusClass = { done:'done', processing:'processing', failed:'failed', pending:'pending' }[v.status] || 'pending';
+      const item = document.createElement('div');
+      item.className = 'video-item px-3 py-2 cursor-pointer';
+      item.setAttribute('data-video-id', v.id);
+      item.innerHTML = `<div class="flex items-center gap-1.5">
+        <span class="status-dot ${statusClass}"></span>
+        <div class="min-w-0 flex-1">
+          <div class="text-[11.5px] font-medium text-surface-800 truncate leading-tight">${v.name}</div>
+          <div class="text-[9px] text-surface-400 mt-0.5">${(v.asr_count||0)} ${t('word_sentences_unit')} · ${(v.para_count||0)} ${t('word_paragraphs')}</div>
+        </div>
+      </div>`;
+      item.addEventListener('click', () => selectDashboardVideo(v.id, item));
+      dvList.appendChild(item);
+    });
+    // 更新统计栏
+    const statsEl = document.getElementById('dashboard-stats');
+    if (statsEl) {
+      const totalAsr = dashboardVideoList.reduce((s, v) => s + (v.asr_count || 0), 0);
+      const totalPara = dashboardVideoList.reduce((s, v) => s + (v.para_count || 0), 0);
+      const totalVideos = dashboardVideoList.length;
+      statsEl.textContent = t('dashboard_stats', {videos: totalVideos, asr: totalAsr, para: totalPara});
+    }
+    // 恢复选中状态
+    if (dashboardSelectedVideoId) {
+      const selItem = dvList.querySelector(`[data-video-id="${dashboardSelectedVideoId}"]`);
+      if (selItem) selItem.classList.add('active');
+    }
+  }
+  // 控制台阶段标签（如果正在处理中）
+  if (window._lastProgressPct > 0) {
+    const pgStage = document.getElementById('console-stage-label');
+    if (pgStage) pgStage.textContent = stageLabel(window._lastProgressPct);
+  }
+}
+
+// ═══ Helpers: timecode + escape ════════════════
+function formatTimecode(sec) {
+  if (sec == null || isNaN(sec)) return '00:00';
+  var m = Math.floor(sec / 60);
+  var s = Math.floor(sec % 60);
+  return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+}
+
+function escapeHtml(text) {
+  var div = document.createElement('div');
+  div.appendChild(document.createTextNode(text));
+  return div.innerHTML;
+}
+
+function round2(v) {
+  if (v == null || isNaN(v)) return v;
+  return Math.round(v * 100) / 100;
+}
+
+// ═══ NAVIGATION: Page switching ════════════════
+document.querySelectorAll('.nav-tab').forEach(tab => {
+  tab.addEventListener('click', function() {
+    const page = this.dataset.page;
+    // Update tabs
+    document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
+    this.classList.add('active');
+    // Show page
+    document.getElementById('page-workbench').style.display = page === 'workbench' ? '' : 'none';
+    document.getElementById('page-dashboard').style.display = page === 'dashboard' ? '' : 'none';
+    document.getElementById('page-dbviewer').style.display = page === 'dbviewer' ? '' : 'none';
+    document.getElementById('page-custom').style.display = page === 'custom' ? '' : 'none';
+    // Hide FAB on non-workbench pages
+    document.getElementById('save-btn').style.display = page === 'workbench' ? '' : 'none';
+  });
+});
+
+// ═══ WORKBENCH: Sentence click → seek ═══════════
+document.getElementById('sentence-list').addEventListener('click', function(e) {
+  const sent = e.target.closest('.sentence');
+  if (!sent) return;
+  document.querySelectorAll('#sentence-list .sentence').forEach(s => s.classList.remove('active'));
+  sent.classList.add('active');
+  const startT = parseFloat(sent.dataset.start);
+  // Seek video
+  const videoEl = document.getElementById('workbench-video');
+  if (videoEl && !isNaN(startT)) {
+    videoEl.currentTime = startT;
+  }
+  console.log('▶ seek to', startT.toFixed(2));
+  document.querySelectorAll('.paragraph-card').forEach(card => {
+    const cs = parseFloat(card.dataset.start), ce = parseFloat(card.dataset.end);
+    card.classList.remove('flash');
+    if (startT >= cs && startT <= ce) {
+      card.classList.add('flash');
+      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  });
+});
+
+// ═══ DRAFT: localStorage helpers ══════════════
+function draftKey(videoId) {
+  return 'draft_video_' + videoId;
+}
+
+function gatherParagraphs() {
+  var paragraphs = [];
+  document.querySelectorAll('.paragraph-card').forEach(function(card) {
+    var paraIndex = parseInt(card.getAttribute('data-para-index'));
+    var sentences = [];
+    card.querySelectorAll('[contenteditable]').forEach(function(editable) {
+      sentences.push({
+        id: parseInt(editable.getAttribute('data-sid')),
+        sentence_index: parseInt(editable.getAttribute('data-sentence-index')),
+        start_time: parseFloat(editable.getAttribute('data-start-time')),
+        end_time: parseFloat(editable.getAttribute('data-end-time')),
+        text: editable.innerText.trim()
+      });
+    });
+    if (sentences.length > 0) {
+      paragraphs.push({ paragraph_index: paraIndex, sentences: sentences });
+    }
+  });
+  return paragraphs;
+}
+
+function saveDraft(videoId) {
+  if (!videoId) return;
+  var paragraphs = gatherParagraphs();
+  if (paragraphs.length > 0) {
+    localStorage.setItem(draftKey(videoId), JSON.stringify(paragraphs));
+  } else {
+    localStorage.removeItem(draftKey(videoId));
+  }
+}
+
+function loadDraft(videoId) {
+  if (!videoId) return;
+  var raw = localStorage.getItem(draftKey(videoId));
+  if (!raw) return;
+  try {
+    var data = JSON.parse(raw);
+    if (!data || data.length === 0) return;
+    var confirmed = confirm(t('draft_confirm'));
+    if (confirmed) {
+      data.forEach(function(para) {
+        para.sentences.forEach(function(s) {
+          var el = document.querySelector('.paragraph-card[data-para-index="' + para.paragraph_index + '"] [data-sid="' + s.id + '"]');
+          if (el && s.text) el.innerText = s.text;
+        });
+      });
+      showToast(t('draft_restored'));
+    } else {
+      localStorage.removeItem(draftKey(videoId));
+    }
+  } catch(e) {
+    localStorage.removeItem(draftKey(videoId));
+  }
+}
+
+function clearDraft(videoId) {
+  if (videoId) localStorage.removeItem(draftKey(videoId));
+}
+
+// ═══ DRAFT: Debounced input listener (event delegation) ═══
+var draftTimer;
+document.getElementById('paragraph-list').addEventListener('input', function(e) {
+  var editable = e.target.closest('[contenteditable]');
+  if (!editable) return;
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(function() {
+    if (workbenchSelectedVideoId) {
+      saveDraft(workbenchSelectedVideoId);
+    }
+  }, 500);
+});
+
+// ═══ WORKBENCH: Save ════════════════════════════
+document.getElementById('save-btn').addEventListener('click', function() {
+  if (!workbenchSelectedVideoId) {
+    showToast(t('toast_select_video_first'));
+    return;
+  }
+  var paragraphs = gatherParagraphs();
+  fetch('/api/corpus/save/' + workbenchSelectedVideoId, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(paragraphs)
+  }).then(function(resp) {
+    if (resp.ok) {
+      return resp.json().then(function(data) {
+        var count = (data.paragraphs || []).length;
+        showToast(t('toast_saved_n', {n: count}));
+        clearDraft(workbenchSelectedVideoId);
+      });
+    } else {
+      return resp.json().then(function(err) {
+        showToast('⚠ ' + (err.detail || t('toast_save_fail')));
+      });
+    }
+  }).catch(function() {
+    showToast(t('toast_save_network'));
+  });
+});
+
+// ═══ WORKBENCH: Dynamic video list (from API) ══
+let workbenchVideoList = [];
+let workbenchSelectedVideoId = null;
+
+async function loadWorkbenchVideos() {
+  const listEl = document.getElementById('video-list');
+  const countEl = document.getElementById('workbench-video-count');
+  let videos = [];
+  try {
+    const resp = await fetch('/api/corpus/videos');
+    if (resp.ok) {
+      videos = await resp.json();
+    }
+  } catch (e) {
+    console.log('⚠ /api/corpus/videos 不可用');
+  }
+  workbenchVideoList = videos;
+  countEl.textContent = videos.length;
+  listEl.innerHTML = '';
+  if (videos.length === 0) {
+    listEl.innerHTML = '<div class="px-4 py-8 text-center text-[10px] text-surface-300">' + t('no_videos') + '</div>';
+    return;
+  }
+  videos.forEach(v => {
+    listEl.appendChild(renderWorkbenchVideoItem(v));
+  });
+  // Auto-select first video if none selected
+  if (!workbenchSelectedVideoId && videos.length > 0) {
+    const firstItem = listEl.querySelector('.video-item');
+    if (firstItem) {
+      firstItem.classList.add('active');
+      workbenchSelectedVideoId = videos[0].id;
+      // Load sentences and video for the initially selected video
+      loadWorkbenchSentences(videos[0].id);
+      loadWorkbenchParagraphs(videos[0].id);
+      setWorkbenchVideoSrc(videos[0].id);
+    }
+  } else if (workbenchSelectedVideoId) {
+    // Restore selection
+    const selItem = listEl.querySelector(`.video-item[data-video="${workbenchSelectedVideoId}"]`);
+    if (selItem) {
+      selItem.classList.add('active');
+      // Also restore sentences and video for the selected video
+      loadWorkbenchSentences(workbenchSelectedVideoId);
+      loadWorkbenchParagraphs(workbenchSelectedVideoId);
+      setWorkbenchVideoSrc(workbenchSelectedVideoId);
+    }
+  }
+}
+
+function renderWorkbenchVideoItem(video) {
+  const item = document.createElement('div');
+  item.className = 'video-item px-3 py-2 cursor-pointer';
+  item.setAttribute('data-video', video.id);
+
+  const statusClass = { done: 'done', processing: 'processing', pending: 'pending', failed: 'failed' }[video.status] || 'pending';
+  const name = video.name || t('unnamed_video');
+
+  // Status text / progress bar
+  let statusHtml = '';
+  if (video.status === 'done') {
+    statusHtml = `<div class="text-[9px] text-surface-400 mt-0.5">${video.para_count || 0} ${t('word_paragraphs')}</div>`;
+  } else if (video.status === 'processing') {
+    var pct = window._lastProgressPct || 0;
+    statusHtml = '<div class="flex items-center gap-1.5 mt-1">' +
+      '<div class="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden">' +
+        '<div class="h-full rounded-full transition-all duration-200 ease-out" style="width:' + pct + '%;background:linear-gradient(90deg,#6366f1,#818cf8);"></div>' +
+      '</div>' +
+      '<span class="text-[9px] text-amber-600 font-medium tabular-nums">' + pct + '%</span>' +
+    '</div>';
+  } else if (video.status === 'failed') {
+    const errMsg = video.error_message || t('status_failed');
+    statusHtml = `<div class="text-[9px] text-red-400 mt-0.5">${errMsg}</div>`;
+  } else {
+    statusHtml = `<div class="text-[9px] text-surface-400 mt-0.5">${t('status_queued')}</div>`;
+  }
+
+  // Action buttons per status
+  let buttonsHtml = '';
+  const tStart = t('btn_start_transcribe');
+  const tStop = t('btn_stop');
+  const tDel = t('btn_delete');
+  const tRerun = t('btn_reprocess');
+  const tRestart = t('btn_restart');
+  if (video.status === 'pending') {
+    buttonsHtml = `<button class="text-[9px] text-green-500 hover:text-green-700 hover:bg-green-50 rounded px-1 py-0.5 transition-colors shrink-0" data-action="start" title="${tStart}">▶</button>
+      <button class="text-[9px] text-red-400 hover:text-red-600 hover:bg-red-50 rounded px-1 py-0.5 transition-colors shrink-0" data-action="delete" title="${tDel}">🗑</button>`;
+  } else if (video.status === 'processing') {
+    buttonsHtml = `<button class="text-[9px] text-red-400 hover:text-red-600 hover:bg-red-50 rounded px-1 py-0.5 transition-colors shrink-0" data-action="stop" title="${tStop}">⏹</button>`;
+  } else if (video.status === 'done') {
+    buttonsHtml = `<button class="text-[9px] text-accent-500 hover:text-accent-700 hover:bg-accent-50 rounded px-1 py-0.5 transition-colors shrink-0" data-action="rerun" title="${tRerun}">🔄</button>
+      <button class="text-[9px] text-red-400 hover:text-red-600 hover:bg-red-50 rounded px-1 py-0.5 transition-colors shrink-0" data-action="delete" title="${tDel}">🗑</button>`;
+  } else if (video.status === 'failed') {
+    buttonsHtml = `<button class="text-[9px] text-green-500 hover:text-green-700 hover:bg-green-50 rounded px-1 py-0.5 transition-colors shrink-0" data-action="restart" title="${tRestart}">▶</button>
+      <button class="text-[9px] text-red-400 hover:text-red-600 hover:bg-red-50 rounded px-1 py-0.5 transition-colors shrink-0" data-action="delete" title="${tDel}">🗑</button>`;
+  }
+
+  item.innerHTML = `<div class="flex items-center gap-1.5">
+    <span class="status-dot ${statusClass}"></span>
+    <div class="min-w-0 flex-1">
+      <div class="text-[11.5px] font-medium text-surface-800 truncate leading-tight">${name}</div>
+      ${statusHtml}
+    </div>
+    ${buttonsHtml}
+  </div>`;
+
+  // Bind action buttons with event.stopPropagation()
+  item.querySelectorAll('button').forEach(btn => {
+    btn.addEventListener('click', function(e) {
+      e.stopPropagation();
+      const action = this.getAttribute('data-action');
+      if (action === 'delete') {
+        fetch('/api/corpus/video/' + video.id, { method: 'DELETE' })
+          .then(function(r) {
+            if (r.ok) {
+              showToast(t('toast_deleted'));
+              if (workbenchSelectedVideoId === video.id) {
+                workbenchSelectedVideoId = null;
+                workbenchDetailCache = { videoId: null, data: null };
+                var sl = document.getElementById('sentence-list');
+                var hd = sl.querySelector('.sticky');
+                sl.innerHTML = '';
+                if (hd) sl.appendChild(hd);
+                sl.appendChild(createEmptyMsg(t('select_video_hint')));
+                document.getElementById('paragraph-list').innerHTML = '<div class="text-center text-[11px] text-surface-400 py-12">' + t('select_done_video_hint') + '</div>';
+                var videoEl = document.getElementById('workbench-video');
+                if (videoEl) videoEl.src = '';
+              }
+            } else { r.json().then(function(d) { showToast('⚠ ' + (d.detail || t('toast_delete_fail'))); }); }
+            loadWorkbenchVideos();
+          })
+          .catch(function() { showToast(t('toast_delete_fail')); loadWorkbenchVideos(); });
+      } else if (action === 'start') {
+        fetch('/api/corpus/process/' + video.id, { method: 'POST' })
+          .then(function(r) {
+            if (r.ok) { showToast(t('toast_process_start')); loadWorkbenchVideos(); }
+            else { r.json().then(function(d) { showToast('⚠ ' + (d.detail || t('toast_process_fail'))); }); }
+          })
+          .catch(function() { showToast(t('toast_process_fail')); });
+      } else if (action === 'restart' || action === 'rerun') {
+        fetch('/api/corpus/reprocess/' + video.id, { method: 'POST' })
+          .then(function(r) {
+            if (r.ok) {
+              showToast(t('toast_reset_ok'));
+              if (workbenchSelectedVideoId === video.id) {
+                workbenchDetailCache = { videoId: null, data: null };
+                var sl = document.getElementById('sentence-list');
+                var hd = sl.querySelector('.sticky');
+                sl.innerHTML = '';
+                if (hd) sl.appendChild(hd);
+                sl.appendChild(createEmptyMsg(t('select_video_hint')));
+                document.getElementById('paragraph-list').innerHTML = '<div class="text-center text-[11px] text-surface-400 py-12">' + t('select_done_video_hint') + '</div>';
+              }
+              loadWorkbenchVideos();
+            }
+            else { r.json().then(function(d) { showToast('⚠ ' + (d.detail || t('toast_reset_fail'))); }); }
+          })
+          .catch(function() { showToast(t('toast_reset_fail')); });
+      } else if (action === 'stop') {
+        fetch('/api/corpus/stop/' + video.id, { method: 'POST' })
+          .then(function(r) {
+            if (r.ok) { showToast(t('toast_stop_ok')); loadWorkbenchVideos(); }
+            else { r.json().then(function(d) { showToast('⚠ ' + (d.detail || t('toast_stop_fail'))); }); }
+          })
+          .catch(function() { showToast(t('toast_stop_fail')); });
+      }
+    });
+  });
+
+  // Click to select
+  item.addEventListener('click', function() {
+    // Save draft for current video before switching
+    if (workbenchSelectedVideoId && workbenchSelectedVideoId !== video.id) {
+      saveDraft(workbenchSelectedVideoId);
+    }
+    document.querySelectorAll('#video-list .video-item').forEach(function(i) { i.classList.remove('active'); });
+    item.classList.add('active');
+    workbenchSelectedVideoId = video.id;
+    // Load sentences and video
+    loadWorkbenchSentences(video.id);
+    loadWorkbenchParagraphs(video.id);
+    setWorkbenchVideoSrc(video.id);
+  });
+
+  return item;
+}
+
+// ═══ WORKBENCH: Shared helper — set video source ═══
+function setWorkbenchVideoSrc(videoId) {
+  var videoEl = document.getElementById('workbench-video');
+  if (!videoEl) return;
+  var newSrc = '/api/corpus/video/' + videoId + '/file';
+  // Only reset if the source actually changed — avoids flicker
+  if (videoEl.src && videoEl.src.endsWith('/' + videoId + '/file')) return;
+  videoEl.src = newSrc;
+  videoEl.load();
+}
+
+// ═══ WORKBENCH: Shared detail cache ═══════════════
+var workbenchDetailCache = { videoId: null, data: null };
+
+async function fetchWorkbenchDetail(videoId) {
+  if (workbenchDetailCache.videoId === videoId && workbenchDetailCache.data) {
+    return workbenchDetailCache.data;
+  }
+  var resp = await fetch('/api/corpus/detail/' + videoId);
+  if (!resp.ok) throw new Error('Detail API failed');
+  var data = await resp.json();
+  workbenchDetailCache = { videoId: videoId, data: data };
+  return data;
+}
+
+// ═══ WORKBENCH: Load sentences from detail API ═══
+async function loadWorkbenchSentences(videoId) {
+  var container = document.getElementById('sentence-list');
+  // Preserve the sticky header
+  var header = container.querySelector('.sticky');
+  container.innerHTML = '';
+  if (header) container.appendChild(header);
+
+  if (!videoId) {
+    container.appendChild(createEmptyMsg(t('select_video_hint')));
+    return;
+  }
+
+  let sentences = [];
+  try {
+    var data = await fetchWorkbenchDetail(videoId);
+    // Flatten paragraphs[].sentences[] and sort by sentence_index
+    (data.paragraphs || []).forEach(function(p) {
+      (p.sentences || []).forEach(function(s) {
+        sentences.push(s);
+      });
+    });
+    sentences.sort(function(a, b) { return a.sentence_index - b.sentence_index; });
+  } catch (e) {
+    console.log('⚠ /api/corpus/detail/' + videoId + ' 不可用');
+    // Fallback: empty
+  }
+
+  if (sentences.length === 0) {
+    container.appendChild(createEmptyMsg(t('no_asr_sentences')));
+    return;
+  }
+
+  sentences.forEach(function(s) {
+    var div = document.createElement('div');
+    div.className = 'sentence text-[12.5px] flex items-center gap-2.5';
+    div.setAttribute('data-start', s.start_time);
+    div.setAttribute('data-end', s.end_time);
+    div.innerHTML = '<span class="timecode text-[10px] text-surface-300 font-mono w-11 text-right shrink-0">' + formatTimecode(s.start_time) + '</span><span class="truncate">' + escapeHtml(s.text) + '</span>';
+    container.appendChild(div);
+  });
+}
+
+function createEmptyMsg(text) {
+  var div = document.createElement('div');
+  div.className = 'px-4 py-8 text-center text-[10px] text-surface-300';
+  div.textContent = text;
+  return div;
+}
+
+// ═══ WORKBENCH: Render paragraph cards from detail API ═══
+async function loadWorkbenchParagraphs(videoId) {
+  var container = document.getElementById('paragraph-list');
+  container.innerHTML = '';
+
+  if (!videoId) {
+    container.appendChild(createEmptyMsg(t('select_video_hint')));
+    return;
+  }
+
+  var paragraphs = [];
+  try {
+    var data = await fetchWorkbenchDetail(videoId);
+    paragraphs = data.paragraphs || [];
+  } catch (e) {
+    console.log('⚠ /api/corpus/detail/' + videoId + ' 不可用（段落卡片）');
+  }
+
+  if (paragraphs.length === 0) {
+    container.appendChild(createEmptyMsg(t('no_paragraph_data')));
+    return;
+  }
+
+  paragraphs.forEach(function(p) {
+    container.appendChild(renderParagraphCard(p));
+  });
+
+  // Check for draft after paragraphs are rendered
+  loadDraft(videoId);
+}
+
+function renderParagraphCard(p) {
+  var card = document.createElement('div');
+  card.className = 'paragraph-card bg-white rounded-xl p-4 shadow-card';
+  card.setAttribute('data-pid', p.id);
+  card.setAttribute('data-para-index', p.paragraph_index);
+  card.setAttribute('data-start', p.start_time);
+  card.setAttribute('data-end', p.end_time);
+
+  // Header row: paragraph number chip + time range + sentence count
+  var header = document.createElement('div');
+  header.className = 'flex items-center gap-2 mb-3';
+
+  var chip = document.createElement('span');
+  chip.className = 'text-[10px] font-semibold text-accent-500 bg-accent-50 px-2 py-0.5 rounded-full font-mono tracking-wide';
+  chip.textContent = t('para_label') + p.paragraph_index;
+
+  var time = document.createElement('span');
+  time.className = 'text-[10px] text-surface-400 font-mono tabular-nums';
+  time.textContent = formatTimecode(p.start_time) + ' – ' + formatTimecode(p.end_time);
+
+  var spacer = document.createElement('span');
+  spacer.className = 'flex-1';
+
+  var count = document.createElement('span');
+  count.className = 'text-[10px] text-surface-300';
+  count.textContent = (p.sentences ? p.sentences.length : 0) + ' ' + t('word_sentences_unit');
+
+  header.appendChild(chip);
+  header.appendChild(time);
+  header.appendChild(spacer);
+  header.appendChild(count);
+
+  // Delete paragraph button
+  var delBtn = document.createElement("button");
+  delBtn.className = "delete-para-btn";
+  delBtn.textContent = "×";
+  delBtn.title = t('delete_para_title');
+  delBtn.setAttribute("data-action", "delete-paragraph");
+  delBtn.setAttribute("data-para-index", p.paragraph_index);
+  header.appendChild(delBtn);
+
+  card.appendChild(header);
+
+  // Sentence entries
+  var sentences = p.sentences || [];
+  if (sentences.length > 0) {
+    var entriesContainer = document.createElement('div');
+    entriesContainer.className = 'space-y-0.5';
+    sentences.forEach(function(s) {
+      var entry = document.createElement('div');
+      entry.className = 'sentence-entry';
+      entry.setAttribute('draggable', 'true');
+
+      var handle = document.createElement('span');
+      handle.className = 'drag-handle';
+      handle.textContent = '⠿';
+
+      var text = document.createElement('span');
+      text.className = 'flex-1 min-w-0';
+      text.setAttribute('contenteditable', 'true');
+      text.setAttribute('data-sid', s.id);
+      text.setAttribute('data-sentence-index', s.sentence_index);
+      text.setAttribute('data-start-time', s.start_time);
+      text.setAttribute('data-end-time', s.end_time);
+      text.textContent = s.text;
+
+      entry.appendChild(handle);
+      entry.appendChild(text);
+
+      // dragstart: store source paragraph_index and sentence data
+      entry.addEventListener('dragstart', function(e) {
+        if (!workbenchDetailCache.data) return;
+        var sourceParaIndex = p.paragraph_index;
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', JSON.stringify({
+          sourceParaIndex: sourceParaIndex,
+          sentence: { id: s.id, sentence_index: s.sentence_index, start_time: s.start_time, end_time: s.end_time, text: s.text }
+        }));
+        // Visual feedback: dim source card
+        setTimeout(function() {
+          var sourceCard = document.querySelector('.paragraph-card[data-para-index="' + sourceParaIndex + '"]');
+          if (sourceCard) sourceCard.classList.add('dragging');
+          entry.classList.add('dragging-source');
+        }, 0);
+      });
+
+      entry.addEventListener('dragend', function(e) {
+        // Remove all visual feedback and stale attributes
+        document.querySelectorAll('.paragraph-card').forEach(function(c) {
+          c.classList.remove('dragging', 'drag-over');
+          c.removeAttribute('data-drop-position');
+        });
+        document.querySelectorAll('.sentence-entry').forEach(function(se) {
+          se.classList.remove('dragging-source');
+        });
+      });
+
+      entriesContainer.appendChild(entry);
+    });
+    card.appendChild(entriesContainer);
+  } else {
+    // Empty paragraph placeholder
+    var emptyDiv = document.createElement("div");
+    emptyDiv.className = "empty-placeholder";
+    emptyDiv.textContent = t('empty_para_hint');
+    card.appendChild(emptyDiv);
+    card.classList.add("paragraph-card-empty");
+  }
+
+  return card;
+}
+
+// ═══ WORKBENCH: Paragraph card time recalculation ═══
+function updateParagraphTimes(p) {
+  if (!p.sentences || p.sentences.length === 0) return;
+  var minStart = null;
+  var maxEnd = null;
+  p.sentences.forEach(function(s) {
+    if (minStart === null || s.start_time < minStart) minStart = s.start_time;
+    if (maxEnd === null || s.end_time > maxEnd) maxEnd = s.end_time;
+  });
+  p.start_time = minStart;
+  p.end_time = maxEnd;
+}
+// ═══ WORKBENCH: Renumber paragraphs ════════════════
+function renumberParagraphs() {
+  var data = workbenchDetailCache.data;
+  if (!data || !data.paragraphs) return;
+  data.paragraphs.forEach(function(p, i) {
+    p.paragraph_index = i + 1;
+  });
+}
+
+// ═══ WORKBENCH: Create insert-between row ═════════
+function createInsertBetween(afterParaIndex) {
+  var row = document.createElement('div');
+  row.className = 'insert-between';
+  row.setAttribute('data-insert-after', afterParaIndex);
+
+  var leftLine = document.createElement('div');
+  leftLine.className = 'insert-line';
+
+  var btn = document.createElement('button');
+  btn.className = 'insert-btn';
+  btn.textContent = '+';
+  btn.title = t('insert_para_title');
+  btn.setAttribute('data-action', 'insert-paragraph');
+  btn.setAttribute('data-insert-after', afterParaIndex);
+
+  var rightLine = document.createElement('div');
+  rightLine.className = 'insert-line';
+
+  row.appendChild(leftLine);
+  row.appendChild(btn);
+  row.appendChild(rightLine);
+  return row;
+}
+
+// ═══ WORKBENCH: Insert paragraph after index ══════
+function insertParagraphAfter(paraIndex) {
+  var data = workbenchDetailCache.data;
+  if (!data) return;
+
+  // Handle empty paragraphs array
+  if (!data.paragraphs || data.paragraphs.length === 0) {
+    data.paragraphs = [{
+      id: null, paragraph_index: 1, start_time: 0, end_time: 0, sentences: []
+    }];
+    renumberParagraphs();
+    refreshParagraphCards();
+    if (workbenchSelectedVideoId) saveDraft(workbenchSelectedVideoId);
+    return;
+  }
+
+  // Find insertion array index
+  var insertAt = 0;
+  for (var i = 0; i < data.paragraphs.length; i++) {
+    if (data.paragraphs[i].paragraph_index === paraIndex) {
+      insertAt = i + 1;
+      break;
+    }
+  }
+
+  var newPara = {
+    id: null,
+    paragraph_index: -1,
+    start_time: 0,
+    end_time: 0,
+    sentences: []
+  };
+
+  data.paragraphs.splice(insertAt, 0, newPara);
+  renumberParagraphs();
+  refreshParagraphCards();
+
+  if (workbenchSelectedVideoId) saveDraft(workbenchSelectedVideoId);
+
+  // Flash the new card
+  var newIndex = insertAt + 1;
+  setTimeout(function() {
+    var newCard = document.querySelector('.paragraph-card[data-para-index="' + newIndex + '"]');
+    if (newCard) {
+      newCard.classList.add('flash');
+      newCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, 50);
+}
+
+// ═══ WORKBENCH: Delete paragraph ══════════════════
+function deleteParagraph(paraIndex) {
+  var data = workbenchDetailCache.data;
+  if (!data || !data.paragraphs) return;
+
+  if (data.paragraphs.length <= 1) {
+    showToast(t('at_least_one_para'));
+    return;
+  }
+
+  var targetIdx = -1;
+  var targetPara = null;
+  for (var i = 0; i < data.paragraphs.length; i++) {
+    if (data.paragraphs[i].paragraph_index === paraIndex) {
+      targetIdx = i;
+      targetPara = data.paragraphs[i];
+      break;
+    }
+  }
+  if (!targetPara) return;
+
+  // Move sentences to adjacent paragraph
+  if (targetPara.sentences && targetPara.sentences.length > 0) {
+    var destPara = null;
+    if (targetIdx > 0) {
+      destPara = data.paragraphs[targetIdx - 1];
+    } else {
+      destPara = data.paragraphs[targetIdx + 1];
+    }
+    if (destPara) {
+      if (!destPara.sentences) destPara.sentences = [];
+      if (targetIdx > 0) {
+        destPara.sentences = destPara.sentences.concat(targetPara.sentences);
+      } else {
+        destPara.sentences = targetPara.sentences.concat(destPara.sentences);
+      }
+      updateParagraphTimes(destPara);
+    }
+  }
+
+  data.paragraphs.splice(targetIdx, 1);
+  renumberParagraphs();
+  refreshParagraphCards();
+
+  if (workbenchSelectedVideoId) saveDraft(workbenchSelectedVideoId);
+}
+
+
+// ═══ WORKBENCH: Refresh paragraph cards from in-memory cache ═══
+function refreshParagraphCards() {
+  var container = document.getElementById('paragraph-list');
+  container.innerHTML = '';
+  var data = workbenchDetailCache.data;
+  if (!data || !data.paragraphs || data.paragraphs.length === 0) {
+    container.appendChild(createEmptyMsg(t('no_paragraph_data')));
+    return;
+  }
+  // Render all paragraphs (including empty ones)
+  data.paragraphs.forEach(function(p) {
+    container.appendChild(renderParagraphCard(p));
+  });
+
+  // Interleave insert-between rows
+  var cards = container.querySelectorAll('.paragraph-card');
+  if (cards.length > 0) {
+    // Top insert (before first card)
+    var topInsert = createInsertBetween(0);
+    container.insertBefore(topInsert, cards[0]);
+
+    // Between cards
+    for (var i = 0; i < cards.length - 1; i++) {
+      var cardParaIndex = parseInt(cards[i].getAttribute('data-para-index'));
+      var betweenInsert = createInsertBetween(cardParaIndex);
+      container.insertBefore(betweenInsert, cards[i + 1]);
+    }
+
+    // Bottom insert (after last card)
+    var lastParaIndex = parseInt(cards[cards.length - 1].getAttribute('data-para-index'));
+    var bottomInsert = createInsertBetween(lastParaIndex);
+    container.appendChild(bottomInsert);
+  }
+
+  // Empty check: count only .paragraph-card elements
+  if (container.querySelectorAll('.paragraph-card').length === 0) {
+    container.appendChild(createEmptyMsg(t('no_paragraph_data')));
+  }
+}// ═══ WORKBENCH: Drag-and-drop event delegation on paragraph-list ═══
+(function() {
+  var paraList = document.getElementById('paragraph-list');
+  if (!paraList) return;
+
+  // Click delegation for insert/delete paragraph buttons
+  paraList.addEventListener('click', function(e) {
+    // Delete paragraph
+    var delBtn = e.target.closest('[data-action="delete-paragraph"]');
+    if (delBtn) {
+      e.stopPropagation();
+      var delIdx = parseInt(delBtn.getAttribute('data-para-index'));
+      if (!isNaN(delIdx)) deleteParagraph(delIdx);
+      return;
+    }
+    // Insert paragraph
+    var insBtn = e.target.closest('[data-action="insert-paragraph"]');
+    if (insBtn) {
+      e.stopPropagation();
+      var afterIdx = parseInt(insBtn.getAttribute('data-insert-after'));
+      if (!isNaN(afterIdx)) insertParagraphAfter(afterIdx);
+      return;
+    }
+  });
+
+  // Show insert rows during drag
+  paraList.addEventListener('dragenter', function(e) {
+    paraList.classList.add('show-inserts');
+  });
+  paraList.addEventListener('dragleave', function(e) {
+    if (!paraList.contains(e.relatedTarget)) {
+      paraList.classList.remove('show-inserts');
+    }
+  });
+  document.addEventListener('dragend', function() {
+    paraList.classList.remove('show-inserts');
+  });
+
+  // dragover: allow drop only for adjacent paragraphs
+  paraList.addEventListener('dragover', function(e) {
+    var card = e.target.closest('.paragraph-card');
+    if (!card) return;
+
+    // Source card identified via .dragging class set in dragstart
+    var sourceCard = document.querySelector('.paragraph-card.dragging');
+    if (!sourceCard) return;
+
+    var sourceIndex = parseInt(sourceCard.getAttribute('data-para-index'));
+    var targetIndex = parseInt(card.getAttribute('data-para-index'));
+    if (isNaN(sourceIndex) || isNaN(targetIndex)) return;
+
+    // Adjacency check: paragraph_index difference must be <= 1
+    // Same paragraph rejected
+    var diff = Math.abs(targetIndex - sourceIndex);
+    if (diff === 0 || diff > 1) return;
+
+    // Valid adjacent target — allow drop
+    e.preventDefault();
+
+    // Highlight target based on drop position (top half = before, bottom half = after)
+    var rect = card.getBoundingClientRect();
+    var y = e.clientY - rect.top;
+    var insertBefore = y < rect.height / 2;
+    card.classList.add('drag-over');
+    card.setAttribute('data-drop-position', insertBefore ? 'top' : 'bottom');
+  });
+
+  // dragleave: remove highlight when leaving a card
+  paraList.addEventListener('dragleave', function(e) {
+    var card = e.target.closest('.paragraph-card');
+    if (!card) return;
+    // Only remove if actually leaving the card (not entering a child)
+    var related = e.relatedTarget;
+    if (related && card.contains(related)) return;
+    card.classList.remove('drag-over');
+    card.removeAttribute('data-drop-position');
+  });
+
+  // drop: move sentence to target paragraph
+  paraList.addEventListener('drop', function(e) {
+    e.preventDefault();
+    var card = e.target.closest('.paragraph-card');
+    if (!card) return;
+
+    // Clean up visual feedback
+    card.classList.remove('drag-over');
+    var dropPos = card.getAttribute('data-drop-position') || 'bottom';
+    card.removeAttribute('data-drop-position');
+
+    var data = workbenchDetailCache.data;
+    if (!data || !data.paragraphs) return;
+
+    // Parse drag data
+    var rawData = null;
+    try {
+      rawData = JSON.parse(e.dataTransfer.getData('text/plain'));
+    } catch (ex) { return; }
+    if (!rawData || !rawData.sentence) return;
+
+    var sourceParaIndex = rawData.sourceParaIndex;
+    var sentence = rawData.sentence;
+    var targetParaIndex = parseInt(card.getAttribute('data-para-index'));
+    if (isNaN(targetParaIndex)) return;
+
+    // Reject same-paragraph drop
+    if (sourceParaIndex === targetParaIndex) return;
+
+    // Reject non-adjacent (double-check)
+    if (Math.abs(targetParaIndex - sourceParaIndex) > 1) return;
+
+    // Find source and target paragraphs in memory
+    var sourcePara = null;
+    var targetPara = null;
+    data.paragraphs.forEach(function(p) {
+      if (p.paragraph_index === sourceParaIndex) sourcePara = p;
+      if (p.paragraph_index === targetParaIndex) targetPara = p;
+    });
+    if (!sourcePara || !targetPara) return;
+
+    // Remove sentence from source paragraph
+    sourcePara.sentences = (sourcePara.sentences || []).filter(function(s) {
+      return s.id !== sentence.id;
+    });
+
+    // Insert sentence into target paragraph at correct position
+    if (!targetPara.sentences) targetPara.sentences = [];
+    if (dropPos === 'top') {
+      targetPara.sentences.unshift(sentence);
+    } else {
+      targetPara.sentences.push(sentence);
+    }
+
+    // Recalculate times for both paragraphs
+    if (sourcePara.sentences.length > 0) {
+      updateParagraphTimes(sourcePara);
+    }
+    updateParagraphTimes(targetPara);
+
+    // Remove source card visual feedback
+    document.querySelectorAll('.paragraph-card.dragging').forEach(function(c) {
+      c.classList.remove('dragging');
+    });
+    document.querySelectorAll('.sentence-entry.dragging-source').forEach(function(se) {
+      se.classList.remove('dragging-source');
+    });
+
+    // Re-render all cards from in-memory data
+    refreshParagraphCards();
+  });
+})();
+
+// ═══ WORKBENCH: Video time display update ════════
+(function() {
+  var videoEl = document.getElementById('workbench-video');
+  if (!videoEl) return;
+  videoEl.addEventListener('loadedmetadata', function() {
+    document.getElementById('video-duration').textContent = formatTimecode(videoEl.duration);
+  });
+  videoEl.addEventListener('timeupdate', function() {
+    document.getElementById('video-current-time').textContent = formatTimecode(videoEl.currentTime);
+  });
+})();
+
+// ═══ Upload button handler ════════════════════════
+document.getElementById('video-upload-btn').addEventListener('click', function() {
+  document.getElementById('video-upload-input').click();
+});
+document.getElementById('video-upload-input').addEventListener('change', async function() {
+  var file = this.files[0];
+  if (!file) return;
+  var formData = new FormData();
+  formData.append('file', file);
+  try {
+    var resp = await fetch('/api/corpus/upload', { method: 'POST', body: formData });
+    if (resp.ok) {
+      showToast(t('toast_upload_success'));
+      await loadWorkbenchVideos();
+    } else {
+      var err = await resp.json();
+      showToast('⚠ ' + (err.detail || t('toast_upload_fail')));
+    }
+  } catch (e) {
+    showToast(t('toast_upload_fail'));
+  }
+  this.value = '';
+});
+
+// Load videos when the page first loads
+loadWorkbenchVideos();
+
+// ═══ DASHBOARD: State ═══════════════════════════
+let dashboardSelectedVideoId = null;
+let dashboardVideoList = [];
+const DASHBOARD_MOCK_VIDEOS = [
+  { id: 1, name: '20260613_高一数学_集合', status: 'done', asr_count: 237, para_count: 47 },
+  { id: 2, name: '20260612_高二数学_函数', status: 'done', asr_count: 260, para_count: 52 },
+  { id: 3, name: '20260611_高一数学_数列', status: 'processing', asr_count: 198, para_count: 41 },
+  { id: 4, name: '20260610_高一数学_三角', status: 'failed', asr_count: 0, para_count: 0 },
+  { id: 5, name: '20260609_高二数学_概率', status: 'pending', asr_count: 0, para_count: 0 }
+];
+const DASHBOARD_MOCK_DETAIL = {
+  1: {
+    asr: [
+      { sentence_index: 1, start_time: 0.00, end_time: 1.20, text: "同学们好" },
+      { sentence_index: 2, start_time: 1.50, end_time: 3.80, text: "今天我们开始讲集合的概念" },
+      { sentence_index: 3, start_time: 4.00, end_time: 6.50, text: "请大家把书翻到第5页" },
+      { sentence_index: 4, start_time: 6.80, end_time: 10.20, text: "集合是数学中最基本的概念" },
+      { sentence_index: 5, start_time: 10.50, end_time: 14.10, text: "我们来看第一个例子" },
+      { sentence_index: 6, start_time: 14.30, end_time: 18.00, text: "假设A等于1,2,3" },
+      { sentence_index: 7, start_time: 18.20, end_time: 22.50, text: "那么元素1属于集合A" },
+      { sentence_index: 8, start_time: 22.80, end_time: 25.40, text: "很好接下来我们看第二个例子" }
+    ],
+    paragraphs: [
+      { paragraph_index: 1, start_time: 0.00, end_time: 25.40, text: "同学们好，今天我们开始讲集合的概念。请大家把书翻到第5页。集合是数学中最基本的概念。我们来看第一个例子，假设A等于1,2,3，那么元素1属于集合A。" },
+      { paragraph_index: 2, start_time: 25.80, end_time: 48.20, text: "很好接下来我们看第二个例子。第二个例子稍微复杂一些，涉及到集合的运算。大家先思考一下，两个集合之间可以做什么样的操作？" },
+      { paragraph_index: 3, start_time: 48.50, end_time: 72.00, text: "我们有并集和交集两种基本运算。并集就是把两个集合的所有元素放到一起，交集就是取两个集合都有的元素。这个大家理解了吗？" }
+    ]
+  },
+  2: {
+    asr: [
+      { sentence_index: 1, start_time: 0.00, end_time: 1.50, text: "今天我们继续讲函数的性质" },
+      { sentence_index: 2, start_time: 1.80, end_time: 5.20, text: "首先回顾一下上节课的内容" },
+      { sentence_index: 3, start_time: 5.50, end_time: 10.00, text: "函数的单调性是指函数值随自变量增大而增大或减小" }
+    ],
+    paragraphs: [
+      { paragraph_index: 1, start_time: 0.00, end_time: 10.00, text: "今天我们继续讲函数的性质，首先回顾一下上节课的内容。函数的单调性是指函数值随自变量增大而增大或减小。" }
+    ]
+  },
+  3: {
+    asr: [
+      { sentence_index: 1, start_time: 0.00, end_time: 2.00, text: "今天讲数列的求和" },
+      { sentence_index: 2, start_time: 2.30, end_time: 6.00, text: "等差数列的求和公式是首项加末项乘以项数除以二" }
+    ],
+    paragraphs: [
+      { paragraph_index: 1, start_time: 0.00, end_time: 6.00, text: "今天讲数列的求和。等差数列的求和公式是首项加末项乘以项数除以二。" }
+    ]
+  }
+};
+
+// ═══ DASHBOARD: Load video list ═════════════════
+async function loadDashboardVideos() {
+  const listEl = document.getElementById('dashboard-video-list');
+  const countEl = document.getElementById('dashboard-video-count');
+  const statsEl = document.getElementById('dashboard-stats');
+  let videos = [];
+  try {
+    const resp = await fetch('/api/corpus/videos');
+    if (resp.ok) {
+      videos = await resp.json();
+    } else {
+      throw new Error('API not available');
+    }
+  } catch (e) {
+    console.log('⚠ /api/corpus/videos 不可用，使用模拟数据');
+    videos = DASHBOARD_MOCK_VIDEOS;
+  }
+  dashboardVideoList = videos;
+  // Update stats bar
+  const totalAsr = videos.reduce((s, v) => s + (v.asr_count || 0), 0);
+  const totalPara = videos.reduce((s, v) => s + (v.para_count || 0), 0);
+  const totalVideos = videos.length;
+  countEl.textContent = totalVideos;
+  statsEl.textContent = t('dashboard_stats', {videos: totalVideos, asr: totalAsr, para: totalPara});
+  // Render video list
+  listEl.innerHTML = '';
+  if (videos.length === 0) {
+    listEl.innerHTML = '<div class="px-4 py-8 text-center text-[10px] text-surface-300">' + t('no_videos') + '</div>';
+    return;
+  }
+  videos.forEach(v => {
+    const statusClass = { done: 'done', processing: 'processing', failed: 'failed', pending: 'pending' }[v.status] || 'pending';
+    const item = document.createElement('div');
+    item.className = 'video-item px-3 py-2 cursor-pointer';
+    item.setAttribute('data-video-id', v.id);
+    item.innerHTML = `<div class="flex items-center gap-1.5">
+      <span class="status-dot ${statusClass}"></span>
+      <div class="min-w-0 flex-1">
+        <div class="text-[11.5px] font-medium text-surface-800 truncate leading-tight">${v.name}</div>
+        <div class="text-[9px] text-surface-400 mt-0.5">${(v.asr_count || 0) + ' ' + t('word_sentences_unit')} · ${(v.para_count || 0) + ' ' + t('word_paragraphs')}</div>
+      </div>
+    </div>`;
+    item.addEventListener('click', () => selectDashboardVideo(v.id, item));
+    listEl.appendChild(item);
+  });
+  // Auto-select first video
+  if (videos.length > 0) {
+    const firstItem = listEl.querySelector('[data-video-id]');
+    if (firstItem) selectDashboardVideo(videos[0].id, firstItem);
+  }
+}
+
+// ═══ DASHBOARD: Select video → load detail ═════
+async function selectDashboardVideo(videoId, itemEl) {
+  dashboardSelectedVideoId = videoId;
+  // Highlight
+  document.querySelectorAll('#dashboard-video-list .video-item').forEach(i => i.classList.remove('active'));
+  itemEl.classList.add('active');
+  // Load detail
+  const asrEl = document.getElementById('dashboard-asr-json');
+  const paraEl = document.getElementById('dashboard-para-json');
+  asrEl.innerText = t('dashboard_asr_loading');
+  paraEl.innerText = t('dashboard_asr_loading');
+  let detail = null;
+  try {
+    const resp = await fetch(`/api/corpus/detail/${videoId}`);
+    if (resp.ok) {
+      detail = await resp.json();
+    } else {
+      throw new Error('API not available');
+    }
+  } catch (e) {
+    console.log(`⚠ /api/corpus/detail/${videoId} 不可用，使用模拟数据`);
+    detail = DASHBOARD_MOCK_DETAIL[videoId] || { asr: [], paragraphs: [] };
+  }
+  // Render ASR JSON — handle both mock (detail.asr) and real API (paragraphs[].sentences[])
+  let asrData;
+  if (detail.asr) {
+    asrData = detail.asr;
+  } else if (detail.asr_sentences) {
+    asrData = detail.asr_sentences;
+  } else {
+    // Real API: flatten sentences from nested paragraphs
+    asrData = [];
+    const paragraphs = detail.paragraphs || [];
+    for (const para of paragraphs) {
+      for (const sent of (para.sentences || [])) {
+        asrData.push({
+          sentence_index: sent.sentence_index,
+          start_time: round2(sent.start_time),
+          end_time: round2(sent.end_time),
+          text: sent.text
+        });
+      }
+    }
+  }
+  asrEl.innerText = JSON.stringify(asrData, null, 2);
+
+  // Render Paragraphs JSON — strip nested sentences/id for clean editable view
+  let paraData;
+  if (detail.paragraphs) {
+    paraData = detail.paragraphs.map(p => ({
+      paragraph_index: p.paragraph_index,
+      start_time: round2(p.start_time),
+      end_time: round2(p.end_time),
+      text: p.text
+    }));
+  } else if (detail.corpus_paragraphs) {
+    paraData = detail.corpus_paragraphs;
+  } else {
+    paraData = [];
+  }
+  paraEl.innerText = JSON.stringify(paraData, null, 2);
+}
+
+// ═══ DASHBOARD: Save edits ═════════════════════
+function saveDashboardEdits() {
+  if (!dashboardSelectedVideoId) {
+    showToast(t('dashboard_select_video'));
+    return;
+  }
+  const asrEl = document.getElementById('dashboard-asr-json');
+  const paraEl = document.getElementById('dashboard-para-json');
+  let asrData, paraData;
+  try {
+    asrData = JSON.parse(asrEl.innerText);
+    paraData = JSON.parse(paraEl.innerText);
+  } catch (e) {
+    showToast(t('toast_json_error'));
+    return;
+  }
+
+  // Reconstruct paragraph-sentence nesting: for each paragraph, collect
+  // sentences whose time range overlaps the paragraph's time range.
+  const payload = paraData.map(para => {
+    const matched = (asrData || []).filter(s =>
+      s.start_time != null && s.end_time != null &&
+      s.start_time >= para.start_time - 0.1 &&
+      s.end_time <= para.end_time + 0.1
+    );
+    return {
+      paragraph_index: para.paragraph_index,
+      sentences: matched.map(s => ({
+        sentence_index: s.sentence_index,
+        start_time: round2(s.start_time),
+        end_time: round2(s.end_time),
+        text: s.text
+      }))
+    };
+  }).filter(p => p.sentences.length > 0);
+
+  console.log(`PUT /api/corpus/save/${dashboardSelectedVideoId}`, payload);
+
+  fetch(`/api/corpus/save/${dashboardSelectedVideoId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  }).then(resp => {
+    if (resp.ok) {
+      showToast(t('toast_saved_db'));
+    } else {
+      throw new Error('Save failed');
+    }
+  }).catch(() => {
+    // Fallback: save to localStorage (store both editors independently)
+    localStorage.setItem(`dashboard_draft_${dashboardSelectedVideoId}`, JSON.stringify({ asr: asrData, paragraphs: paraData }));
+    showToast(t('toast_saved_local'));
+  });
+}
+
+// ═══ DASHBOARD: Export ══════════════════════════
+// format: 'json' | 'csv' | 'xlsx'
+// source: 'asr' | 'paragraphs'
+function exportDashboardData(format, source) {
+  if (!dashboardSelectedVideoId) {
+    showToast(t('dashboard_select_video'));
+    return;
+  }
+  const asrEl = document.getElementById('dashboard-asr-json');
+  const paraEl = document.getElementById('dashboard-para-json');
+  let asrData, paraData;
+  try {
+    asrData = JSON.parse(asrEl.innerText);
+    paraData = JSON.parse(paraEl.innerText);
+  } catch (e) {
+    showToast(t('toast_export_json_error'));
+    return;
+  }
+  const video = dashboardVideoList.find(v => v.id === dashboardSelectedVideoId);
+  const videoName = video ? video.name : `video_${dashboardSelectedVideoId}`;
+
+  // Helpers -------------------------------------------------
+  function csvEscape(v) {
+    if (v == null) return '';
+    if (typeof v === 'string' && (v.includes(',') || v.includes('"') || v.includes('\n'))) {
+      return '"' + v.replace(/"/g, '""') + '"';
+    }
+    return String(v);
+  }
+
+  function buildCSV(headers, data) {
+    const rows = data.map(row => headers.map(h => csvEscape(row[h])).join(','));
+    return [headers.join(','), ...rows].join('\n');
+  }
+
+  function buildXLSX(headers, data, sheetName) {
+    let html = '<table><tr>' + headers.map(h => `<th>${h}</th>`).join('') + '</tr>';
+    data.forEach(row => {
+      html += '<tr>' + headers.map(h => `<td>${row[h] != null ? row[h] : ''}</td>`).join('') + '</tr>';
+    });
+    html += '</table>';
+    return `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"></head><body>${html}</body></html>`;
+  }
+  // ---------------------------------------------------------
+
+  if (format === 'json') {
+    if (source === 'paragraphs') {
+      const exportData = { video_name: videoName, corpus_paragraphs: paraData };
+      downloadBlob(JSON.stringify(exportData, null, 2), `${videoName}_paragraphs.json`, 'application/json');
+      showToast(t('toast_export_ok', {fmt: 'JSON (段落)'}));
+    } else {
+      const exportData = { video_name: videoName, asr_sentences: asrData };
+      downloadBlob(JSON.stringify(exportData, null, 2), `${videoName}_asr.json`, 'application/json');
+      showToast(t('toast_export_ok', {fmt: 'JSON (句子)'}));
+    }
+  } else if (format === 'csv') {
+    if (source === 'paragraphs') {
+      const csv = buildCSV(['paragraph_index', 'start_time', 'end_time', 'text'], paraData);
+      downloadBlob(csv, `${videoName}_paragraphs.csv`, 'text/csv;charset=utf-8');
+      showToast(t('toast_export_ok', {fmt: 'CSV (段落)'}));
+    } else {
+      const csv = buildCSV(['sentence_index', 'start_time', 'end_time', 'text'], asrData);
+      downloadBlob(csv, `${videoName}_asr.csv`, 'text/csv;charset=utf-8');
+      showToast(t('toast_export_ok', {fmt: 'CSV (句子)'}));
+    }
+  } else if (format === 'xlsx') {
+    if (source === 'paragraphs') {
+      const xlsx = buildXLSX(['paragraph_index', 'start_time', 'end_time', 'text'], paraData, '段落');
+      downloadBlob(xlsx, `${videoName}_paragraphs.xls`, 'application/vnd.ms-excel');
+      showToast(t('toast_export_ok', {fmt: 'Excel (段落)'}));
+    } else {
+      const xlsx = buildXLSX(['sentence_index', 'start_time', 'end_time', 'text'], asrData, '句子');
+      downloadBlob(xlsx, `${videoName}_asr.xls`, 'application/vnd.ms-excel');
+      showToast(t('toast_export_ok', {fmt: 'Excel (句子)'}));
+    }
+  }
+}
+
+function downloadBlob(content, filename, mimeType) {
+  const blob = new Blob(['﻿' + content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+// ═══ DASHBOARD: Init on tab switch ═════════════
+// Load videos when dashboard tab is first shown
+(function() {
+  const dashboardTab = document.querySelector('.nav-tab[data-page="dashboard"]');
+  if (dashboardTab) {
+    const origClick = dashboardTab.onclick;
+    dashboardTab.addEventListener('click', function() {
+      if (dashboardVideoList.length === 0) {
+        loadDashboardVideos();
+      }
+    });
+  }
+})();
+
+// ═══ SETTINGS: Sidebar toggle ════════════════════
+document.getElementById('sidebar-settings-toggle').addEventListener('click', function() {
+  const body = document.getElementById('sidebar-settings-body');
+  const icon = document.getElementById('sidebar-settings-icon');
+  if (body.style.display === 'none') {
+    body.style.display = '';
+    icon.textContent = t('settings_collapse');
+  } else {
+    body.style.display = 'none';
+    icon.textContent = t('settings_expand');
+  }
+});
+
+// ═══ SETTINGS: Config load from API ═══════════════
+async function loadConfig() {
+  try {
+    const resp = await fetch('/api/corpus/config');
+    if (!resp.ok) throw new Error('Config API unavailable');
+    const cfg = await resp.json();
+
+    // Populate Whisper controls
+    setSelectValue('whisper-model', cfg.asr_model_size);
+    setSelectValue('whisper-device', cfg.asr_device);
+    setSelectValue('whisper-language', cfg.asr_language);
+
+    // Populate LLM controls
+    const modelEl = document.getElementById('llm-model');
+    if (modelEl && cfg.llm_model) {
+      modelEl.value = cfg.llm_model;
+      // Also ensure the saved model appears as an option in the select
+      var found = false;
+      for (var i = 0; i < modelEl.options.length; i++) {
+        if (modelEl.options[i].value === cfg.llm_model) { found = true; break; }
+      }
+      if (!found) {
+        var opt = document.createElement('option');
+        opt.value = cfg.llm_model;
+        opt.textContent = cfg.llm_model;
+        opt.selected = true;
+        modelEl.appendChild(opt);
+      }
+    }
+
+    const endpointEl = document.getElementById('llm-endpoint');
+    if (endpointEl && cfg.llm_endpoint) endpointEl.value = cfg.llm_endpoint;
+
+    const tempSlider = document.getElementById('sidebar-temp-slider');
+    const tempVal = document.getElementById('sidebar-temp-val');
+    if (tempSlider && cfg.llm_temperature !== undefined) {
+      tempSlider.value = cfg.llm_temperature;
+      if (tempVal) tempVal.textContent = parseFloat(cfg.llm_temperature).toFixed(1);
+    }
+
+    // Populate prompt
+    if (cfg.llm_prompt) {
+      document.getElementById('llm-prompt').value = cfg.llm_prompt;
+      const preview = cfg.llm_prompt.split('\n').slice(0, 3).join(' ').substring(0, 120);
+      document.getElementById('sidebar-prompt-preview').textContent = preview + '...';
+    }
+
+    console.log(t('config_loaded'));
+  } catch (e) {
+    console.log(t('config_api_unavailable'));
+    // Fallback: restore prompt from localStorage
+    const saved = localStorage.getItem('llm_prompt');
+    if (saved) {
+      document.getElementById('llm-prompt').value = saved;
+      const preview = saved.split('\n').slice(0, 3).join(' ').substring(0, 120);
+      document.getElementById('sidebar-prompt-preview').textContent = preview + '...';
+    }
+  }
+}
+
+function setSelectValue(id, value) {
+  const sel = document.getElementById(id);
+  if (!sel || !value) return;
+  // Try exact match first, then set value attribute
+  for (let i = 0; i < sel.options.length; i++) {
+    if (sel.options[i].value === value) {
+      sel.value = value;
+      return;
+    }
+  }
+}
+
+// ═══ SETTINGS: Auto-save on control change ════════
+async function autoSaveConfig(el) {
+  const key = el.getAttribute('data-config-key');
+  if (!key) return;
+  const value = el.type === 'range' ? parseFloat(el.value).toFixed(1) : el.value;
+  try {
+    await fetch('/api/corpus/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ [key]: value })
+    });
+    console.log(t('autosave_ok'), key, '=', value);
+  } catch (e) {
+    console.log(t('autosave_fail'));
+    localStorage.setItem('cfg_' + key, value);
+  }
+}
+
+// ═══ SETTINGS: Refresh Ollama model list ════════════
+async function refreshOllamaModels() {
+  const sel = document.getElementById('llm-model');
+  if (!sel) return;
+  const currentValue = sel.value;
+  let models = [];
+  try {
+    const resp = await fetch('/api/corpus/ollama/models');
+    if (resp.ok) {
+      const data = await resp.json();
+      models = data.models || [];
+    }
+  } catch (e) {
+    console.log(t('ollama_models_fail'));
+  }
+  if (models.length === 0) {
+    // Keep the current single option, just notify
+    showToast(t('toast_ollama_fail'));
+    return;
+  }
+  // Rebuild options, preserving current selection
+  sel.innerHTML = '';
+  models.forEach(function(m) {
+    var opt = document.createElement('option');
+    opt.value = m;
+    opt.textContent = m;
+    if (m === currentValue) opt.selected = true;
+    sel.appendChild(opt);
+  });
+  // If current value isn't in the list, add it as a custom option
+  if (currentValue && !models.includes(currentValue)) {
+    var opt = document.createElement('option');
+    opt.value = currentValue;
+    opt.textContent = currentValue + ' (手动)';
+    opt.selected = true;
+    sel.appendChild(opt);
+  }
+  console.log(t('ollama_models_loaded', {n: models.length}));
+}
+
+// ═══ SETTINGS: Prompt editor modal ═══════════════
+function editPromptSidebar() {
+  const current = document.getElementById('llm-prompt').value;
+  const modal = document.createElement('div');
+  modal.className = 'fixed inset-0 z-50 flex items-center justify-center';
+  modal.style.background = 'rgba(0,0,0,.4)';
+  modal.innerHTML = `<div class="bg-white rounded-xl shadow-2xl p-5 mx-4" style="width:700px;max-height:90vh;">
+    <div class="flex items-center justify-between mb-3">
+      <span class="font-semibold text-surface-700 text-sm">${t('prompt_editor_title')}</span>
+      <button class="text-surface-400 hover:text-surface-600 text-lg leading-none" id="modal-close">&times;</button>
+    </div>
+    <textarea rows="12" class="w-full border border-gray-200 rounded-lg px-3 py-2.5 text-[11px] bg-white font-mono resize-none leading-relaxed" id="modal-prompt">${current}</textarea>
+    <div class="flex justify-end gap-2 mt-3">
+      <button class="text-xs px-4 py-1.5 border border-gray-200 rounded-lg text-surface-500 hover:bg-gray-50 transition-colors" id="modal-cancel">${t('prompt_editor_cancel')}</button>
+      <button class="text-xs px-4 py-1.5 bg-green-500 text-white rounded-lg hover:bg-green-600 transition-colors font-medium" id="modal-save">${t('prompt_editor_save')}</button>
+    </div>
+  </div>`;
+  document.body.appendChild(modal);
+
+  function close() { modal.remove(); }
+  modal.querySelector('#modal-close').addEventListener('click', close);
+  modal.querySelector('#modal-cancel').addEventListener('click', close);
+  modal.addEventListener('click', function(e) { if (e.target === modal) close(); });
+  modal.querySelector('#modal-save').addEventListener('click', async function() {
+    const newPrompt = modal.querySelector('#modal-prompt').value.trim();
+    if (!newPrompt) { showToast(t('toast_prompt_empty')); return; }
+    document.getElementById('llm-prompt').value = newPrompt;
+    const preview = newPrompt.split('\n').slice(0, 3).join(' ').substring(0, 120);
+    document.getElementById('sidebar-prompt-preview').textContent = preview + '...';
+    // Save to API
+    try {
+      await fetch('/api/corpus/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ llm_prompt: newPrompt })
+      });
+      console.log(t('toast_prompt_saved'));
+    } catch (e) {
+      console.log('⚠ API 不可用，回退到 localStorage');
+    }
+    localStorage.setItem('llm_prompt', newPrompt);
+    showToast(t('toast_prompt_saved'));
+    close();
+  });
+}
+
+// Load config when the page is ready
+document.addEventListener('DOMContentLoaded', function() {
+  loadConfig().then(function() { refreshOllamaModels(); });
+});
+// Also fire immediately in case DOMContentLoaded already fired
+if (document.readyState !== 'loading') {
+  loadConfig().then(function() { refreshOllamaModels(); });
+}
+
+// ═══ RESIZERS: setPointerCapture for reliable drag ═══
+(function() {
+  const resizerV = document.getElementById('resizer-v');
+  const resizerH = document.getElementById('resizer-h');
+  const leftPane = document.getElementById('left-pane');
+  const dualPane = document.getElementById('dual-pane');
+  const sentenceList = document.getElementById('sentence-list');
+  const videoPanel = document.getElementById('video-panel');
+
+  // ── Vertical ──
+  resizerV.addEventListener('pointerdown', function(e) {
+    resizerV.setPointerCapture(e.pointerId);
+    resizerV.style.background = '#c7d2fe';
+    const rect = dualPane.getBoundingClientRect();
+
+    resizerV.onpointermove = function(ev) {
+      const x = ev.clientX - rect.left;
+      const pct = Math.max(15, Math.min(80, (x / rect.width) * 100));
+      leftPane.style.width = pct + '%';
+    };
+
+    resizerV.onpointerup = function() {
+      resizerV.onpointermove = null;
+      resizerV.onpointerup = null;
+      resizerV.style.background = '#e2e8f0';
+      resizerV.releasePointerCapture(e.pointerId);
+    };
+  });
+
+  // ── Horizontal ──
+  resizerH.addEventListener('pointerdown', function(e) {
+    resizerH.setPointerCapture(e.pointerId);
+    resizerH.style.background = '#c7d2fe';
+    const startY = e.clientY;
+    const startH1 = sentenceList.getBoundingClientRect().height;
+    const startH2 = videoPanel.getBoundingClientRect().height;
+    const total = startH1 + startH2;
+
+    resizerH.onpointermove = function(ev) {
+      const dy = ev.clientY - startY;
+      let newH1 = startH1 + dy;
+      newH1 = Math.max(60, Math.min(total - 60, newH1));
+      sentenceList.style.flex = 'none';
+      sentenceList.style.height = newH1 + 'px';
+      videoPanel.style.height = (total - newH1) + 'px';
+    };
+
+    resizerH.onpointerup = function() {
+      resizerH.onpointermove = null;
+      resizerH.onpointerup = null;
+      resizerH.style.background = '#e2e8f0';
+      resizerH.releasePointerCapture(e.pointerId);
+    };
+  });
+
+  // ── Dashboard Vertical 1 (Transcription ↔ rest) ──
+  const resizerDV = document.getElementById('resizer-dashboard-v');
+  const dashASRPane = document.getElementById('dashboard-asr-pane');
+  const dashEditors = document.getElementById('dashboard-editors');
+
+  if (resizerDV && dashASRPane && dashEditors) {
+    resizerDV.addEventListener('pointerdown', function(e) {
+      resizerDV.setPointerCapture(e.pointerId);
+      resizerDV.style.background = '#c7d2fe';
+      const rect = dashEditors.getBoundingClientRect();
+
+      resizerDV.onpointermove = function(ev) {
+        const x = ev.clientX - rect.left;
+        const pct = Math.max(15, Math.min(80, (x / rect.width) * 100));
+        dashASRPane.style.flex = 'none';
+        dashASRPane.style.width = pct + '%';
+      };
+
+      resizerDV.onpointerup = function() {
+        resizerDV.onpointermove = null;
+        resizerDV.onpointerup = null;
+        resizerDV.style.background = '#e2e8f0';
+        resizerDV.releasePointerCapture(e.pointerId);
+      };
+    });
+
+    resizerDV.addEventListener('selectstart', e => e.preventDefault());
+  }
+
+  // Prevent text selection while dragging
+  resizerV.addEventListener('selectstart', e => e.preventDefault());
+  resizerH.addEventListener('selectstart', e => e.preventDefault());
+})();
+
+// ═══ SSE Console ════════════════════════════════
+(function() {
+  var consoleLines = document.getElementById('console-lines');
+  if (!consoleLines) return;
+
+  // Progress bar elements
+  var pgBar     = document.getElementById('console-progress-bar');
+  var pgStage   = document.getElementById('console-stage-label');
+  var pgPct     = document.getElementById('console-percent');
+  var pgFill    = document.getElementById('console-progress-fill');
+
+  // Stage labels mapped by progress range
+  function stageLabel(pct) {
+    if (pct <= 5)  return t('stage_ffmpeg');
+    if (pct <= 20) return t('stage_ffmpeg');
+    if (pct <= 25) return t('stage_whisper_load');
+    if (pct <= 70) return t('stage_whisper_asr');
+    if (pct <= 75) return t('stage_llm_prepare');
+    if (pct <  100) return t('stage_llm_merge');
+    return t('stage_done');
+  }
+
+  // Keep track of the latest progress for the video list item
+  window._lastProgressPct = 0;
+
+  function updateProgressBar(percent) {
+    if (pgBar) pgBar.style.display = '';
+    if (pgStage) pgStage.textContent = stageLabel(percent);
+    if (pgPct) pgPct.textContent = percent + '%';
+    if (pgFill) pgFill.style.width = percent + '%';
+    window._lastProgressPct = percent;
+    // Update video list progress bars in-place — do NOT rebuild the
+    // entire list (would reset the <video> element and cause flicker).
+    document.querySelectorAll('.video-item .tabular-nums').forEach(function(el) {
+      // Only update percentage spans (skip the "..." placeholder)
+      if (el.textContent.indexOf('%') >= 0 || el.textContent === '...') {
+        el.textContent = percent + '%';
+      }
+    });
+    document.querySelectorAll('.video-item [style*="width:"][style*="linear-gradient"]').forEach(function(el) {
+      el.style.width = percent + '%';
+    });
+  }
+
+  var CLASS_MAP = {
+    '[INFO]':     'info',
+    '[ASR]':      'asr',
+    '[DONE]':     'success',
+    '[ERROR]':    'error',
+    '[LLM]':      'info',
+    '[PROGRESS]': 'dim'
+  };
+
+  var firstEvent = true;
+
+  function addLogLine(category, message, timestamp) {
+    if (firstEvent) {
+      consoleLines.innerHTML = '';
+      firstEvent = false;
+    }
+    var cssClass = CLASS_MAP[category] || 'dim';
+    var line = document.createElement('div');
+    line.innerHTML =
+      '<span class="dim">[' + timestamp + ']</span> ' +
+      '<span class="' + cssClass + '">' + category + '</span>  ' +
+      message;
+    consoleLines.appendChild(line);
+    consoleLines.scrollTop = consoleLines.scrollHeight;
+  }
+
+  function connectSSE() {
+    var es = new EventSource('/api/stream/logs/corpus');
+
+    function handleSSEPayload(payload) {
+      // Progress events update the visual bar silently (no log spam)
+      if (payload.category === '[PROGRESS]') {
+        var pct = parseInt(payload.message, 10);
+        if (!isNaN(pct)) {
+          updateProgressBar(pct);
+          // Only log milestone percentages (divisible by 10) or 100
+          if (pct % 10 === 0 || pct === 100) {
+            addLogLine(payload.category, payload.message, payload.timestamp);
+          }
+        }
+        return;
+      }
+
+      // Done at 100% -> hide progress bar after a moment
+      if (payload.category === '[DONE]' && parseInt(payload.message,10) === 100) {
+        updateProgressBar(100);
+        addLogLine(payload.category, payload.message, payload.timestamp);
+        setTimeout(function() { if (pgBar) pgBar.style.display = 'none'; }, 2000);
+        return;
+      }
+
+      addLogLine(payload.category, payload.message, payload.timestamp);
+
+      // Whisper done -> load raw ASR sentences into panels NOW
+      if (payload.category === '[DONE]' && payload.message.indexOf('Whisper') >= 0) {
+        if (workbenchSelectedVideoId) {
+          workbenchDetailCache = { videoId: null, data: null };
+          loadWorkbenchSentences(workbenchSelectedVideoId);
+          loadWorkbenchParagraphs(workbenchSelectedVideoId);
+        }
+      }
+      // LLM merge done -> reload final paragraphs + video list
+      if (payload.category === '[DONE]' && payload.message.indexOf('paragraph') >= 0) {
+        if (workbenchSelectedVideoId) {
+          workbenchDetailCache = { videoId: null, data: null };
+          loadWorkbenchSentences(workbenchSelectedVideoId);
+          loadWorkbenchParagraphs(workbenchSelectedVideoId);
+        }
+        loadWorkbenchVideos();
+      }
+    }
+
+    var eventTypes = ['info', 'asr', 'llm', 'done', 'error', 'progress'];
+    eventTypes.forEach(function(evType) {
+      es.addEventListener(evType, function(e) {
+        try {
+          handleSSEPayload(JSON.parse(e.data));
+        } catch (err) { /* ignore */ }
+      });
+    });
+
+    es.addEventListener('message', function(e) {
+      try {
+        handleSSEPayload(JSON.parse(e.data));
+      } catch (err) { /* ignore */ }
+    });
+
+    es.onerror = function() {
+      addLogLine('[INFO]', t('sse_reconnecting'), '--:--:--');
+    };
+
+    document.addEventListener('visibilitychange', function() {
+      if (document.visibilityState === 'visible' && es.readyState === EventSource.CLOSED) {
+        connectSSE();
+      }
+    });
+  }
+
+  connectSSE();
+})();
+
+// ═══ Toast helper ═══════════════════════════════
+function showToast(msg) {
+  const toast = document.createElement('div');
+  toast.className = 'toast text-white text-sm px-6 py-3 rounded-xl shadow-toast flex items-center gap-2.5';
+  toast.innerHTML = '<svg class="w-4 h-4 text-green-400" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5"/></svg>' + msg;
+  document.getElementById('toast-container').appendChild(toast);
+  setTimeout(() => toast.remove(), 2000);
+}
+</script>
+
+</body>
+</html>
