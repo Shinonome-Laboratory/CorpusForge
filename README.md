@@ -7,7 +7,7 @@
   <img src="https://img.shields.io/badge/python-3.10+-blue" alt="Python">
   <img src="https://img.shields.io/badge/framework-FastAPI-teal" alt="FastAPI">
   <img src="https://img.shields.io/badge/frontend-Vanilla_JS-yellow" alt="Vanilla JS">
-  <img src="https://img.shields.io/badge/ASR-Faster--Whisper-green" alt="Faster-Whisper">
+  <img src="https://img.shields.io/badge/ASR-WhisperX_|_Whisper-green" alt="WhisperX/Faster-Whisper">
   <img src="https://img.shields.io/badge/LLM-Ollama-orange" alt="Ollama">
   <img src="https://img.shields.io/badge/test-18_pytest-f472b6" alt="18 tests">
 </p>
@@ -23,7 +23,7 @@
   <img src="https://img.shields.io/badge/python-3.10+-blue" alt="Python">
   <img src="https://img.shields.io/badge/framework-FastAPI-teal" alt="FastAPI">
   <img src="https://img.shields.io/badge/frontend-Vanilla_JS-yellow" alt="Vanilla JS">
-  <img src="https://img.shields.io/badge/ASR-Faster--Whisper-green" alt="Faster-Whisper">
+  <img src="https://img.shields.io/badge/ASR-WhisperX_|_Whisper-green" alt="WhisperX/Faster-Whisper">
   <img src="https://img.shields.io/badge/LLM-Ollama-orange" alt="Ollama">
   <img src="https://img.shields.io/badge/test-18_pytest-f472b6" alt="18 tests">
 </p>
@@ -34,9 +34,9 @@
 
 ## ✨ 核心功能
 
-- **🎙️ 语音转写**：Faster-Whisper 引擎（支持 CUDA/CPU，tiny～large-v3 多级模型可选），自动提取视频音频并生成带时间戳的 ASR 句子流
-- **🧠 LLM 语义段落聚合**：Ollama → Qwen2.5-14B 自动将离散句子按语义连贯性合并为自然段落（支持自定义提示词模板）
-- **🔬 Embedding 语义精修**：sentence-transformers 多语言模型检测段落内部断点，综合余弦相似度 + 时间间隔进行二次拆分
+- **🎙️ 双引擎语音转写**：WhisperX（默认，VAD + 可选词对齐 + 后处理切句）或 Faster-Whisper（流式输出，更快），支持 CUDA/CPU、tiny～large-v3 多级模型
+- **🧠 LLM 段落聚合（三种模式）**：① LLM 模式：Ollama → MIU 逐句判定合并；② Embedding 模式：本地 4 种模型（MiniLM/MPNet/BGE-M3/E5）标准差突降/谷底探测切分；③ Hybrid 模式：LLM 粗切 + Embedding 精修
+- **🔬 相似度可视化**：每句后显示与下句的余弦相似度标签（绿/黄/红），直观判断切分质量
 - **✏️ 双栏可视化编辑**：左栏 ASR 句子（点击跳视频）+ 右栏段落卡片（内联编辑、句子拖拽、段落插入/删除）
 - **💾 智能草稿保存**：编辑自动防抖写入 localStorage，一键全量保存至 SQLite 数据库
 - **📊 实时控制台**：SSE 推送处理管线进度（FFmpeg → Whisper → LLM → 精修 → 落盘），断线自动重连
@@ -80,8 +80,8 @@
 ### 处理管线
 
 ```
-[上传 .mp4] → [FFmpeg 音频提取] → [Faster-Whisper ASR] → [LLM 段落聚合] → [Embedding 语义精修] → [持久化落盘]
-   pending     0% ────── 20%         25% ────── 69%       70% ────── 82%      82% ────── 85%         85% → 100% done
+[上传 .mp4] → [FFmpeg 音频提取] → [ASR 双引擎转录] → [LLM/Embedding/Hybrid 段落聚合] → [持久化落盘]
+   pending     0% ────── 20%         20% ────── 70%          70% ──────────── 100%          done
 ```
 
 ### 实体关系
@@ -110,7 +110,7 @@ pending ──▶ processing ──▶ done
 | Python 3.10+ | 后端运行时 |
 | FFmpeg + FFprobe | 音视频处理 |
 | Ollama | LLM 推理服务 |
-| pip 包 | FastAPI, Uvicorn, httpx, faster-whisper, sentence-transformers |
+| pip 包 | FastAPI, Uvicorn, httpx, whisperx, faster-whisper, sentence-transformers |
 
 ### 一键启动
 
@@ -144,9 +144,9 @@ python stop.py
 | 后端框架 | FastAPI + Uvicorn |
 | 数据库 | SQLite（WAL 模式，外键约束） |
 | 前端 | 单文件 HTML + Vanilla JS + CDN Tailwind CSS，零构建步骤 |
-| ASR 引擎 | Faster-Whisper（CUDA / CPU，tiny～large-v3） |
+| ASR 引擎 | WhisperX + Faster-Whisper 双引擎（CUDA / CPU） |
 | LLM 聚合 | Ollama API → Qwen2.5-14B-Instruct（默认，可替换） |
-| 语义精修 | sentence-transformers `paraphrase-multilingual-MiniLM-L12-v2` |
+| Embedding | sentence-transformers（MiniLM / MPNet / BGE-M3 / E5 四选一） |
 | 实时通信 | SSE（Server-Sent Events） |
 | 测试 | pytest（18 个测试文件） |
 | 国际化 | zh / en / ja 三语 I18N 字典（~90 key） |
@@ -163,7 +163,8 @@ python stop.py
 | POST | `/api/corpus/upload` | 上传 .mp4 → 202 |
 | POST | `/api/corpus/process/{id}` | 推入处理队列 → 202 |
 | POST | `/api/corpus/stop/{id}` | 中止处理 + 重置为 pending |
-| POST | `/api/corpus/reprocess/{id}` | 清空数据重置（不自动入队） |
+| POST | `/api/corpus/reprocess/{id}` | 清空数据重置 |
+| POST | `/api/corpus/remerge/{id}` | 仅清段落保留 ASR（自动开始重合并） |
 | DELETE | `/api/corpus/video/{id}` | 级联删除（DB + 磁盘） |
 | GET | `/api/corpus/video/{id}/file` | 视频流（HTTP Range / 206） |
 | PUT | `/api/corpus/save/{id}` | 全量保存段落编辑 |
@@ -192,19 +193,19 @@ python stop.py
 ├── main.py                  # FastAPI 应用主体 — API 路由 + 后台工作线程 + SSE
 ├── database.py              # SQLite 建表 + 默认配置初始化
 ├── corpus.html              # 单页前端应用（工作台 + 看板 + 设置）
-├── corpus-api.js            # 独立 API 客户端（浏览器/Deno/Node 通用）
 ├── db-viewer.html           # 独立数据库查看器（sql.js 驱动）
 ├── setup.py                 # 一键环境检查 + 自动修复
 ├── start.py                 # 一键启动
 ├── stop.py                  # 一键终止
-├── patch_paragraphs.py      # corpus.html 二进制补丁工具
+├── CONTEXT.md               # 领域术语表 + 架构总览
+├── 01PRD-corpus.md          # 开发规约 + 实现记录
+├── 01-corpus-devnote.md     # 开发经验教训
 ├── docs/
-│   ├── adr/
-│   │   └── 0001-llm-semantic-merge.md   # LLM 语义聚合决策
-│   └── agents/                          # Agent 规范文档
+│   └── adr/
+│       └── 0001-llm-semantic-merge.md   # LLM 语义聚合决策
 ├── .scratch/corpus/issues/              # 18 个已完成 Issue
 ├── test/                                # 18 个 pytest 测试
-├── videos/                              # 上传视频存储
+├── ../00-data/uploadvideo/              # 上传视频存储
 └── tmp/                                 # 临时 WAV 文件
 ```
 
@@ -214,14 +215,25 @@ python stop.py
 
 | 配置键 | 默认值 | 说明 |
 |---|---|---|
-| `asr_model_size` | medium | Whisper 模型尺寸（tiny / base / small / medium / large-v3） |
-| `asr_device` | auto | 推理设备（auto / cuda / cpu） |
-| `asr_language` | auto | 转写语言（auto / zh / en / ja...） |
+| `asr_engine` | whisperx | ASR 引擎：whisperx / whisper |
+| `asr_model_size` | medium | Whisper 模型尺寸 |
+| `asr_device` | auto | 推理设备 |
+| `asr_language` | auto | 转写语言 |
+| `asr_batch_size` | 32 | WhisperX GPU 批大小 |
+| `asr_word_align` | false | 词对齐开关（WhisperX 专属） |
+| `asr_vad_silence` | 0.5 | 词间停顿阈值 |
+| `asr_beam_size` | 5 | beam search 宽度（Whisper 专属） |
+| `asr_vad_filter` | false | 内置 VAD（Whisper 专属） |
+| `asr_num_workers` | 1 | 数据加载并行数（Whisper 专属） |
 | `llm_endpoint` | http://localhost:11434 | Ollama API 地址 |
-| `llm_model` | qwen2.5:14b-instruct | LLM 模型名（支持任意 Ollama 模型） |
-| `llm_temperature` | 0.0 | LLM 温度（0.0–2.0） |
-| `llm_prompt` | 内置默认 | 段落聚合提示词模板（可自定义） |
-| `video_storage_path` | ./videos/ | 视频文件存储目录 |
+| `llm_model` | qwen2.5:14b-instruct | LLM 模型名 |
+| `llm_temperature` | 0.0 | LLM 温度 |
+| `llm_prompt` | MIU 提示词 | 用户可编辑 |
+| `llm_merge_mode` | llm | llm / embedding / hybrid |
+| `llm_embedding_model` | MiniLM | MiniLM / MPNet / BGE-M3 / E5 |
+| `llm_embedding_threshold` | 30 | 敏感度 5-95 |
+| `llm_embedding_strategy` | stddev | stddev / valley |
+| `video_storage_path` | ../00-data/uploadvideo/ | 视频存储目录 |
 
 所有配置通过前端设置面板或 API 实时修改，持久化至 SQLite。
 
@@ -283,7 +295,7 @@ pytest test/ -v      # 运行全部 18 个集成测试
   <img src="https://img.shields.io/badge/python-3.10+-blue" alt="Python">
   <img src="https://img.shields.io/badge/framework-FastAPI-teal" alt="FastAPI">
   <img src="https://img.shields.io/badge/frontend-Vanilla_JS-yellow" alt="Vanilla JS">
-  <img src="https://img.shields.io/badge/ASR-Faster--Whisper-green" alt="Faster-Whisper">
+  <img src="https://img.shields.io/badge/ASR-WhisperX_|_Whisper-green" alt="WhisperX/Faster-Whisper">
   <img src="https://img.shields.io/badge/LLM-Ollama-orange" alt="Ollama">
   <img src="https://img.shields.io/badge/test-18_pytest-f472b6" alt="18 tests">
 </p>
@@ -294,9 +306,9 @@ pytest test/ -v      # 运行全部 18 个集成测试
 
 ## ✨ Features
 
-- **🎙️ Speech-to-Text**: Faster-Whisper engine (CUDA/CPU, tiny to large-v3 models) extracts audio from video and produces timestamped ASR sentence streams
-- **🧠 LLM Semantic Merging**: Ollama → Qwen2.5-14B automatically groups discrete sentences into natural paragraphs based on topic coherence (customizable prompt template)
-- **🔬 Embedding Refinement**: sentence-transformers multilingual model detects natural breakpoints within paragraphs, applying cosine similarity (60%) + time gap (40%) scoring for secondary splitting
+- **🎙️ Dual-Engine ASR**: WhisperX (default: VAD + optional word alignment + post-processing) or Faster-Whisper (streaming, faster), CUDA/CPU, tiny~large-v3
+- **🧠 LLM Merge (3 modes)**: ① LLM: Ollama MIU merging; ② Embedding: 4 local models (MiniLM/MPNet/BGE-M3/E5) with std-dev drop or valley detection; ③ Hybrid: LLM coarse + Embedding refinement
+- **🔬 Similarity Visualization**: Per-sentence cosine similarity badges (green/yellow/red) for segmentation quality assessment
 - **✏️ Dual-Pane Visual Editor**: Left pane — ASR sentences (click to seek video) · Right pane — paragraph cards (inline editing, sentence drag-and-drop, paragraph insert/delete)
 - **💾 Smart Drafts**: Auto-save edits to localStorage with 500ms debounce; one-click full-save to SQLite
 - **📊 Live Console**: SSE-powered real-time pipeline progress (FFmpeg → Whisper → LLM → Refinement → Commit), auto-reconnect on disconnect
@@ -340,8 +352,8 @@ When picking a model in Ollama, **stay away from "thinking" / reasoning models**
 ### Processing Pipeline
 
 ```
-[Upload .mp4] → [FFmpeg Audio Extract] → [Faster-Whisper ASR] → [LLM Paragraph Merge] → [Embedding Refinement] → [Commit]
-    pending       0% ────── 20%             25% ────── 69%         70% ────── 82%            82% ────── 85%        85% → 100% done
+[Upload .mp4] → [FFmpeg Audio Extract] → [Dual-Engine ASR] → [LLM/Embedding/Hybrid Merge] → [Commit]
+    pending       0% ────── 20%             20% ────── 70%           70% ──────────── 100%       done
 ```
 
 ### Entity Relationship
@@ -404,9 +416,9 @@ Open `http://localhost:8000` after startup.
 | Backend | FastAPI + Uvicorn (Python 3.10+) |
 | Database | SQLite (WAL mode, FK constraints) |
 | Frontend | Single-file HTML + Vanilla JS + CDN Tailwind CSS, zero build step |
-| ASR Engine | Faster-Whisper (CUDA/CPU, tiny to large-v3) |
+| ASR Engine | WhisperX + Faster-Whisper dual-engine (CUDA/CPU) |
 | LLM Merge | Ollama API → Qwen2.5-14B-Instruct (default, swappable) |
-| Embedding Refinement | sentence-transformers `paraphrase-multilingual-MiniLM-L12-v2` |
+| Embedding | sentence-transformers (MiniLM / MPNet / BGE-M3 / E5, 4 choices) |
 | Real-time | SSE (Server-Sent Events) |
 | Testing | pytest (18 test files) |
 | I18N | zh / en / ja I18N dictionary (~90 keys) |
@@ -423,7 +435,8 @@ Open `http://localhost:8000` after startup.
 | POST | `/api/corpus/upload` | Upload .mp4 → 202 |
 | POST | `/api/corpus/process/{id}` | Push to processing queue → 202 |
 | POST | `/api/corpus/stop/{id}` | Abort processing + reset to pending |
-| POST | `/api/corpus/reprocess/{id}` | Clear data + reset (no auto-enqueue) |
+| POST | `/api/corpus/reprocess/{id}` | Clear all data + reset |
+| POST | `/api/corpus/remerge/{id}` | Clear paragraphs only, keep ASR (auto-starts merge) |
 | DELETE | `/api/corpus/video/{id}` | Cascade delete (DB rows + disk file) |
 | GET | `/api/corpus/video/{id}/file` | Video stream (HTTP Range / 206) |
 | PUT | `/api/corpus/save/{id}` | Full-save paragraph edit structure |
@@ -452,19 +465,19 @@ Open `http://localhost:8000` after startup.
 ├── main.py                  # FastAPI app — routes + worker thread + SSE
 ├── database.py              # SQLite schema + default config init
 ├── corpus.html              # Single-page frontend (workbench + dashboard + settings)
-├── corpus-api.js            # Standalone API client (Browser / Deno / Node)
 ├── db-viewer.html           # Standalone DB viewer (sql.js-powered)
 ├── setup.py                 # One-click env check + auto-fix
 ├── start.py                 # One-click launcher
 ├── stop.py                  # One-click stopper
-├── patch_paragraphs.py      # Binary patch tool for corpus.html
+├── CONTEXT.md               # Domain glossary + architecture
+├── 01PRD-corpus.md          # PRD + implementation log
+├── 01-corpus-devnote.md     # Development lessons learned
 ├── docs/
-│   ├── adr/
-│   │   └── 0001-llm-semantic-merge.md   # ADR: LLM semantic merge decision
-│   └── agents/                          # Agent spec docs
+│   └── adr/
+│       └── 0001-llm-semantic-merge.md   # ADR: LLM semantic merge
 ├── .scratch/corpus/issues/              # 18 completed issues
 ├── test/                                # 18 pytest tests
-├── videos/                              # Uploaded video storage
+├── ../00-data/uploadvideo/              # Uploaded video storage
 └── tmp/                                 # Temporary WAV files (auto-cleaned)
 ```
 
@@ -474,14 +487,25 @@ Open `http://localhost:8000` after startup.
 
 | Key | Default | Description |
 |---|---|---|
-| `asr_model_size` | medium | Whisper model size (tiny / base / small / medium / large-v3) |
-| `asr_device` | auto | Inference device (auto / cuda / cpu) |
-| `asr_language` | auto | Transcription language (auto / zh / en / ja...) |
-| `llm_endpoint` | http://localhost:11434 | Ollama API base URL |
-| `llm_model` | qwen2.5:14b-instruct | LLM model name (any Ollama model) |
-| `llm_temperature` | 0.0 | LLM temperature (0.0–2.0) |
-| `llm_prompt` | (built-in default) | Paragraph merge prompt template (customizable) |
-| `video_storage_path` | ./videos/ | Video file storage directory |
+| `asr_engine` | whisperx | ASR engine: whisperx / whisper |
+| `asr_model_size` | medium | Whisper model size |
+| `asr_device` | auto | Inference device |
+| `asr_language` | auto | Transcription language |
+| `asr_batch_size` | 32 | WhisperX GPU batch size |
+| `asr_word_align` | false | Word alignment toggle |
+| `asr_vad_silence` | 0.5 | Word-gap threshold |
+| `asr_beam_size` | 5 | Beam width (Whisper-only) |
+| `asr_vad_filter` | false | Built-in VAD (Whisper-only) |
+| `asr_num_workers` | 1 | Data loading workers (Whisper-only) |
+| `llm_endpoint` | http://localhost:11434 | Ollama API URL |
+| `llm_model` | qwen2.5:14b-instruct | LLM model name |
+| `llm_temperature` | 0.0 | LLM temperature |
+| `llm_prompt` | MIU prompt | User-editable |
+| `llm_merge_mode` | llm | llm / embedding / hybrid |
+| `llm_embedding_model` | MiniLM | MiniLM / MPNet / BGE-M3 / E5 |
+| `llm_embedding_threshold` | 30 | Sensitivity 5-95 |
+| `llm_embedding_strategy` | stddev | stddev / valley |
+| `video_storage_path` | ../00-data/uploadvideo/ | Video storage |
 
 All config editable via settings panel or API; persisted to SQLite.
 
@@ -543,7 +567,7 @@ pytest test/ -v      # Run all 18 integration tests
   <img src="https://img.shields.io/badge/python-3.10+-blue" alt="Python">
   <img src="https://img.shields.io/badge/framework-FastAPI-teal" alt="FastAPI">
   <img src="https://img.shields.io/badge/frontend-Vanilla_JS-yellow" alt="Vanilla JS">
-  <img src="https://img.shields.io/badge/ASR-Faster--Whisper-green" alt="Faster-Whisper">
+  <img src="https://img.shields.io/badge/ASR-WhisperX_|_Whisper-green" alt="WhisperX/Faster-Whisper">
   <img src="https://img.shields.io/badge/LLM-Ollama-orange" alt="Ollama">
   <img src="https://img.shields.io/badge/test-18_pytest-f472b6" alt="18 tests">
 </p>
@@ -554,9 +578,9 @@ pytest test/ -v      # Run all 18 integration tests
 
 ## ✨ 主な機能
 
-- **🎙️ 音声認識**：Faster-Whisper エンジン（CUDA / CPU、tiny～large-v3 選択可能）で動画から音声を抽出し、タイムスタンプ付き ASR 文ストリームを生成
-- **🧠 LLM 意味段落統合**：Ollama → Qwen2.5-14B が話題の一貫性に基づいて離散的な文を自然な段落に自動統合（プロンプトテンプレートのカスタマイズ可能）
-- **🔬 Embedding 精緻化**：sentence-transformers 多言語モデルが段落内の自然な切れ目を検出し、コサイン類似度（60%）+ 時間間隔（40%）で二次分割
+- **🎙️ デュアルエンジン ASR**：WhisperX（デフォルト：VAD + オプション単語アラインメント + 後処理）または Faster-Whisper（ストリーミング、高速）、CUDA/CPU、tiny～large-v3
+- **🧠 LLM 段落統合（3 モード）**：① LLM：Ollama MIU 判定；② Embedding：4 種類ローカルモデル（MiniLM/MPNet/BGE-M3/E5）標準偏差ドロップ / 谷底検出；③ Hybrid：LLM 粗切り + Embedding 精緻化
+- **🔬 類似度可視化**：文ごとに次の文とのコサイン類似度バッジ（緑/黄/赤）で分割品質を直感的に判断
 - **✏️ 分割ペイン編集**：左ペイン — ASR 文（クリックで動画シーク）· 右ペイン — 段落カード（インライン編集、文ドラッグ＆ドロップ、段落の挿入/削除）
 - **💾 スマート下書き**：500ms デバウンスで localStorage に自動保存、ワンクリックで SQLite に全保存
 - **📊 ライブコンソール**：SSE によるリアルタイムパイプライン進捗表示（FFmpeg → Whisper → LLM → 精緻化 → 保存）、切断時自動再接続
@@ -600,8 +624,8 @@ Ollama でモデルを選ぶ際は、**思考モデル（`deepseek-r1`、`qwq` �
 ### 処理パイプライン
 
 ```
-[.mp4 アップロード] → [FFmpeg 音声抽出] → [Faster-Whisper ASR] → [LLM 段落統合] → [Embedding 精緻化] → [保存]
-     pending           0% ──── 20%           25% ──── 69%         70% ──── 82%        82% ──── 85%        85% → 100% done
+[.mp4 アップロード] → [FFmpeg 音声抽出] → [デュアルエンジン ASR] → [LLM/Embedding/Hybrid 段落統合] → [保存]
+     pending           0% ──── 20%           20% ──── 70%             70% ──────────── 100%         done
 ```
 
 ### エンティティ関係
@@ -712,19 +736,19 @@ python stop.py
 ├── main.py                  # FastAPI アプリ本体 — ルート + ワーカースレッド + SSE
 ├── database.py              # SQLite スキーマ + デフォルト設定初期化
 ├── corpus.html              # 単一ページフロントエンド（ワークベンチ + ダッシュボード + 設定）
-├── corpus-api.js            # スタンドアロン API クライアント（ブラウザ / Deno / Node）
 ├── db-viewer.html           # スタンドアロン DB ビューア（sql.js 駆動）
 ├── setup.py                 # ワンクリック環境チェック + 自動修復
 ├── start.py                 # ワンクリック起動
 ├── stop.py                  # ワンクリック停止
-├── patch_paragraphs.py      # corpus.html バイナリパッチツール
+├── CONTEXT.md               # ドメイン用語集 + アーキテクチャ
+├── 01PRD-corpus.md          # 開発規約 + 実装記録
+├── 01-corpus-devnote.md     # 開発経験教訓
 ├── docs/
-│   ├── adr/
-│   │   └── 0001-llm-semantic-merge.md   # ADR：LLM 意味統合の意思決定
-│   └── agents/                          # エージェント仕様ドキュメント
+│   └── adr/
+│       └── 0001-llm-semantic-merge.md   # ADR：LLM 意味統合
 ├── .scratch/corpus/issues/              # 18 完了イシュー
 ├── test/                                # 18 pytest テスト
-├── videos/                              # アップロード動画ストレージ
+├── ../00-data/uploadvideo/              # アップロード動画ストレージ
 └── tmp/                                 # 一時 WAV ファイル（自動クリーンアップ）
 ```
 
@@ -734,14 +758,25 @@ python stop.py
 
 | キー | デフォルト値 | 説明 |
 |---|---|---|
-| `asr_model_size` | medium | Whisper モデルサイズ（tiny / base / small / medium / large-v3） |
-| `asr_device` | auto | 推論デバイス（auto / cuda / cpu） |
-| `asr_language` | auto | 文字起こし言語（auto / zh / en / ja...） |
-| `llm_endpoint` | http://localhost:11434 | Ollama API ベース URL |
-| `llm_model` | qwen2.5:14b-instruct | LLM モデル名（任意の Ollama モデル） |
-| `llm_temperature` | 0.0 | LLM 温度パラメータ（0.0–2.0） |
-| `llm_prompt` | （ビルトイン既定） | 段落統合プロンプトテンプレート（カスタマイズ可） |
-| `video_storage_path` | ./videos/ | 動画ファイル保存ディレクトリ |
+| `asr_engine` | whisperx | ASRエンジン：whisperx / whisper |
+| `asr_model_size` | medium | Whisper モデルサイズ |
+| `asr_device` | auto | 推論デバイス |
+| `asr_language` | auto | 文字起こし言語 |
+| `asr_batch_size` | 32 | WhisperX GPU バッチサイズ |
+| `asr_word_align` | false | 単語アラインメント |
+| `asr_vad_silence` | 0.5 | 単語間ポーズ閾値 |
+| `asr_beam_size` | 5 | ビーム幅（Whisper専用） |
+| `asr_vad_filter` | false | 内蔵VAD（Whisper専用） |
+| `asr_num_workers` | 1 | データローダー並列数（Whisper専用） |
+| `llm_endpoint` | http://localhost:11434 | Ollama API URL |
+| `llm_model` | qwen2.5:14b-instruct | LLM モデル名 |
+| `llm_temperature` | 0.0 | LLM 温度 |
+| `llm_prompt` | MIUプロンプト | ユーザー編集可 |
+| `llm_merge_mode` | llm | llm / embedding / hybrid |
+| `llm_embedding_model` | MiniLM | MiniLM / MPNet / BGE-M3 / E5 |
+| `llm_embedding_threshold` | 30 | 感度 5-95 |
+| `llm_embedding_strategy` | stddev | stddev / valley |
+| `video_storage_path` | ../00-data/uploadvideo/ | 動画ファイル保存 |
 
 全設定はフロントエンド設定パネルまたは API からリアルタイム編集可能、SQLite に永続化。
 

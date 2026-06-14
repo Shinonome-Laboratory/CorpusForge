@@ -13,9 +13,14 @@ from contextlib import asynccontextmanager
 import httpx
 
 try:
+    import whisperx
+except ImportError:
+    whisperx = None  # Will be mocked in tests
+
+try:
     from faster_whisper import WhisperModel
 except ImportError:
-    WhisperModel = None  # Will be mocked in tests
+    WhisperModel = None  # type: ignore[assignment]
 
 try:
     from sentence_transformers import SentenceTransformer
@@ -33,7 +38,7 @@ import mimetypes
 from database import get_db, init_db
 
 PROJECT_ROOT = Path(__file__).resolve().parent
-DB_PATH = PROJECT_ROOT / "corpus.db"
+DB_PATH = Path(os.environ.get("CORPUS_DB_PATH", PROJECT_ROOT / "../00-data/corpus.db"))
 HTML_PATH = PROJECT_ROOT / "corpus.html"
 DBVIEWER_PATH = PROJECT_ROOT / "db-viewer.html"
 
@@ -82,12 +87,14 @@ _worker_started = False
 _cancel_set: set[int] = set()
 _state_lock = threading.Lock()  # protects _cancel_set + per-video state transitions
 
-# Whisper model cache — loaded once per config, reused across videos.
+# ASR model cache — supports both WhisperX and Faster-Whisper.
 _whisper_model = None
 _whisper_model_config = None
+_whisper_engine = None  # "whisperx" or "whisper"
 
 # Embedding model cache — loaded once, reused across videos.
 _embedding_model = None
+_embedding_model_name = None
 
 
 def _ensure_worker() -> None:
@@ -101,12 +108,16 @@ def _ensure_worker() -> None:
 
 
 def _get_whisper_model(conn):
-    """Load (or reuse cached) Faster-Whisper model from config.
+    """Load (or reuse cached) ASR model from config.
 
-    Returns (model, language) tuple.  The model is cached globally and
-    reloaded only when the relevant config keys change.
+    Supports two engines via ``asr_engine`` config key:
+    - ``"whisperx"`` — WhisperX (VAD + optional word alignment)
+    - ``"whisper"``  — Faster-Whisper (streaming, faster startup)
+
+    Returns (model, language, engine) tuple.  The model is cached
+    globally and reloaded when config keys change.
     """
-    global _whisper_model, _whisper_model_config
+    global _whisper_model, _whisper_model_config, _whisper_engine
 
     def _cfg(key, default):
         row = conn.execute(
@@ -114,37 +125,70 @@ def _get_whisper_model(conn):
         ).fetchone()
         return row["value"] if row else default
 
+    engine = _cfg("asr_engine", "whisperx")
     model_size = _cfg("asr_model_size", "large-v3")
     device = _cfg("asr_device", "cuda")
     language = _cfg("asr_language", "auto")
+    config_key = (engine, model_size, device, language)
 
-    config_key = (model_size, device, language)
+    if _whisper_model is None or _whisper_model_config != config_key or _whisper_engine != engine:
+        if engine == "whisperx":
+            if whisperx is None:
+                raise RuntimeError("whisperx is not installed")
+            import torch as _torch
+            if device != "cpu" and not _torch.cuda.is_available():
+                device = "cpu"
+            compute_type = "int8" if device == "cpu" else "float16"
+            vad_options = {
+                "vad_onset": 0.2,
+                "vad_offset": 0.2,
+            }  # min_duration_off is NOT passed here — WhisperX ignores it;
+               # use asr_vad_silence via _split_on_word_gaps instead.
+            _whisper_model = whisperx.load_model(
+                model_size,
+                device=device,
+                compute_type=compute_type,
+                vad_options=vad_options,
+                asr_options={
+                    "word_timestamps": True,
+                    "repetition_penalty": 1.2,
+                    "no_repeat_ngram_size": 3,
+                },
+            )
+        else:  # "whisper" — Faster-Whisper
+            if WhisperModel is None:
+                raise RuntimeError("faster_whisper is not installed")
+            import torch as _torch
+            if device != "cpu" and not _torch.cuda.is_available():
+                device = "cpu"
+            num_workers = int(_cfg("asr_num_workers", "1"))
+            _whisper_model = WhisperModel(
+                model_size, device=device, num_workers=num_workers
+            )
 
-    if _whisper_model is None or _whisper_model_config != config_key:
-        if WhisperModel is None:
-            raise RuntimeError("faster_whisper is not installed")
-        _whisper_model = WhisperModel(model_size, device=device)
         _whisper_model_config = config_key
+        _whisper_engine = engine
 
-    return _whisper_model, language
+    return _whisper_model, language, engine
 
 
-def _get_embedding_model():
+def _get_embedding_model(model_name="paraphrase-multilingual-MiniLM-L12-v2"):
     """Load (or reuse cached) sentence-transformers embedding model.
 
-    Returns None when the package is not installed so callers can
-    degrade gracefully.
+    Returns None when the package is not installed.
     """
-    global _embedding_model
-    if _embedding_model is None and SentenceTransformer is not None:
-        push_sselog("[LLM]", "加载 embedding 模型 paraphrase-multilingual-MiniLM-L12-v2…")
-        _embedding_model = SentenceTransformer(
-            "paraphrase-multilingual-MiniLM-L12-v2"
-        )
+    global _embedding_model, _embedding_model_name
+    if (_embedding_model is None or _embedding_model_name != model_name) and SentenceTransformer is not None:
+        push_sselog("[LLM]", f"加载 embedding 模型 {model_name}…")
+        import io as _io
+        from contextlib import redirect_stderr as _redirect_stderr
+        with _redirect_stderr(_io.StringIO()):
+            _embedding_model = SentenceTransformer(model_name)
+            _embedding_model_name = model_name
     return _embedding_model
 
 
-def _find_break_points(paragraph_sentences: list[dict]) -> list[int]:
+def _find_break_points(paragraph_sentences: list[dict], model_name=None) -> list[int]:
     """Find natural break points within a paragraph using semantic
     similarity + time gap detection.
 
@@ -156,7 +200,7 @@ def _find_break_points(paragraph_sentences: list[dict]) -> list[int]:
     if len(paragraph_sentences) < 2:
         return []
 
-    model = _get_embedding_model()
+    model = _get_embedding_model(model_name or "paraphrase-multilingual-MiniLM-L12-v2")
     if model is None:
         # Fallback: split on gaps > 3 seconds only
         breaks = []
@@ -193,46 +237,402 @@ def _find_break_points(paragraph_sentences: list[dict]) -> list[int]:
     return breaks
 
 
-def _run_whisper_asr(conn, video_id, wav_path):
-    """Transcribe audio with Faster-Whisper and insert sentences.
+# ---------------------------------------------------------------------------
+# CJK-aware word joining
+# ---------------------------------------------------------------------------
 
-    Uses an explicit transaction so that a mid-transcription failure
-    leaves no partial rows in asr_sentences.
+# Unicode ranges for scripts that do NOT use inter-word spaces.
+# When two adjacent characters both fall into these ranges, we suppress
+# the space that would otherwise be inserted between separate word tokens.
+_CJK_RANGES = [
+    (0x4E00, 0x9FFF),    # CJK Unified Ideographs
+    (0x3400, 0x4DBF),    # CJK Extension A
+    (0x20000, 0x2A6DF),  # CJK Extension B
+    (0x2A700, 0x2B73F),  # CJK Extension C
+    (0x2B740, 0x2B81F),  # CJK Extension D
+    (0x2B820, 0x2CEAF),  # CJK Extension E
+    (0x2CEB0, 0x2EBEF),  # CJK Extension F
+    (0x30000, 0x3134F),  # CJK Extension G
+    (0x31350, 0x323AF),  # CJK Extension H
+    (0xF900, 0xFAFF),    # CJK Compatibility Ideographs
+    (0x2F800, 0x2FA1F),  # CJK Compatibility Supplement
+    (0x3040, 0x309F),    # Hiragana
+    (0x30A0, 0x30FF),    # Katakana
+    (0x31F0, 0x31FF),    # Katakana Phonetic Extensions
+    (0xAC00, 0xD7AF),    # Hangul Syllables
+    (0x1100, 0x11FF),    # Hangul Jamo
+    (0x3130, 0x318F),    # Hangul Compatibility Jamo
+    (0x3000, 0x303F),    # CJK Symbols and Punctuation
+    (0xFF00, 0xFFEF),    # Halfwidth and Fullwidth Forms
+    (0xFE30, 0xFE4F),    # CJK Compatibility Forms
+    (0x2E80, 0x2EFF),    # CJK Radicals Supplement
+    (0x3200, 0x32FF),    # Enclosed CJK Letters and Months
+    (0x3300, 0x33FF),    # CJK Compatibility
+]
 
-    Pushes real-time progress updates (25‥69 %) as each segment is
-    transcribed so the frontend progress bar fills smoothly.
+
+def _is_cjk_char(c: str) -> bool:
+    """Return True if *c* falls in a script range that doesn't use
+    inter-word spaces (Chinese / Japanese / Korean)."""
+    cp = ord(c)
+    return any(lo <= cp <= hi for lo, hi in _CJK_RANGES)
+
+
+def _join_words(words: list[dict]) -> str:
+    """Join WhisperX word tokens into a single string, suppressing the
+    space between adjacent CJK-family characters.
+
+    WhisperX word alignment returns individual Chinese characters as
+    separate "word" tokens.  A naive ``" ".join(...)`` would produce
+    ``"A B 的 头 部"`` instead of ``"AB的头部"``.  This function
+    detects when both sides of a token boundary are CJK and omits the
+    space in that case.
     """
-    model, language = _get_whisper_model(conn)
+    if not words:
+        return ""
+
+    parts: list[str] = []
+    for w in words:
+        t = w["word"].strip() if isinstance(w, dict) else str(w).strip()
+        if not t:
+            continue
+        if parts:
+            prev_last = parts[-1][-1]
+            curr_first = t[0]
+            # Only insert a space when it's NOT a CJK→CJK adjacency.
+            if not (_is_cjk_char(prev_last) and _is_cjk_char(curr_first)):
+                parts.append(" ")
+        parts.append(t)
+
+    return "".join(parts)
+
+
+def _split_on_word_gaps(segments, gap_seconds=0.5):
+    """Split WhisperX segments on word-level silence gaps.
+
+    WhisperX VAD detects speech regions; within a region the Whisper
+    model may produce one long segment.  This scans the word timestamps
+    and splits wherever the inter-word gap exceeds *gap_seconds*,
+    yielding sentence-length pieces even for continuous monologue.
+    """
+    if not segments:
+        return segments
+
+    result = []
+    for seg in segments:
+        words = seg.get("words")
+        if not words or len(words) < 2:
+            result.append(seg)
+            continue
+
+        # Group words into sub-segments split on gaps > threshold
+        chunk = [words[0]]
+        for i in range(len(words) - 1):
+            gap = words[i + 1].get("start", 0) - words[i].get("end", 0)
+            if gap > gap_seconds:
+                # flush current chunk as a segment
+                result.append({
+                    "start": round(chunk[0]["start"], 2),
+                    "end": round(chunk[-1]["end"], 2),
+                    "text": _join_words(chunk),
+                })
+                chunk = []
+            chunk.append(words[i + 1])
+
+        # Final chunk
+        if chunk:
+            result.append({
+                "start": round(chunk[0]["start"], 2),
+                "end": round(chunk[-1]["end"], 2),
+                "text": _join_words(chunk),
+            })
+
+    return result
+
+
+# Common English abbreviations that end with a dot but are NOT sentence ends.
+_SENTENCE_ABBREV = {
+    "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "ave", "blvd",
+    "dept", "univ", "inc", "ltd", "co", "corp", "etc", "vs", "approx",
+    "esp", "edu", "gov", "org", "com",
+}
+
+
+def _is_sentence_end(word: str) -> bool:
+    """Return True if *word* ends a sentence (terminal punctuation, not abbrev)."""
+    if not word:
+        return False
+    last = word[-1]
+    if last not in (".", "!", "?"):
+        return False
+    if last == ".":
+        stem = word.rstrip(".").lower()
+        if stem in _SENTENCE_ABBREV:
+            return False
+    return True
+
+
+def _merge_to_full_sentences(segments):
+    """Merge short ASR fragments into complete sentences ending with . ! ?
+
+    Collects all word-level timestamps from *segments*, then re-groups
+    words into sentences that end at strong terminators (period,
+    question-mark, exclamation-mark).  Common abbreviations (Mr., Dr.,
+    etc.) are NOT treated as sentence boundaries.
+
+    Returns a fresh segment list with clean sentence boundaries.
+    Timestamps are derived from the first and last word of each sentence.
+    """
+    if not segments:
+        return segments
+
+    # Collect every word with its timestamp
+    all_words = []
+    for seg in segments:
+        words = seg.get("words")
+        if words:
+            all_words.extend(words)
+
+    if len(all_words) < 2:
+        return segments  # not enough word data to re-group
+
+    result = []
+    chunk = []
+    for w in all_words:
+        word_text = w["word"].strip()
+        chunk.append(w)
+        if _is_sentence_end(word_text):
+            result.append({
+                "start": round(chunk[0]["start"], 2),
+                "end": round(chunk[-1]["end"], 2),
+                "text": _join_words(chunk),
+            })
+            chunk = []
+
+    # Flush any trailing words as the last sentence
+    if chunk:
+        result.append({
+            "start": round(chunk[0]["start"], 2),
+            "end": round(chunk[-1]["end"], 2),
+            "text": _join_words(chunk),
+        })
+
+    return result if result else segments
+
+
+def _split_segments_on_punctuation(segments):
+    """Split segment text on strong terminators (. ! ?) into sentences.
+
+    Used when word alignment is disabled — no word timestamps needed.
+    Timestamps are estimated proportionally by character position.
+    """
+    result = []
+    for seg in segments:
+        text = seg["text"]
+        start_t = seg["start"]
+        end_t = seg["end"]
+        duration = end_t - start_t
+        if duration <= 0:
+            result.append(seg)
+            continue
+        parts = re.split(r"(?<=[.!?。！？])\s*", text)
+        if len(parts) <= 1:
+            result.append(seg)
+            continue
+        total_chars = sum(len(p) for p in parts) or 1
+        cur = start_t
+        for part in parts:
+            if not part.strip():
+                continue
+            ratio = len(part) / total_chars
+            part_dur = duration * ratio
+            result.append({
+                "start": round(cur, 2),
+                "end": round(cur + part_dur, 2),
+                "text": part.strip(),
+            })
+            cur += part_dur
+    return result
+
+
+def _run_whisper_asr(conn, video_id, wav_path):
+    """Transcribe audio and insert sentences.  Supports two engines:
+
+    - ``"whisperx"`` — WhisperX with optional word alignment
+    - ``"whisper"``  — Faster-Whisper (streaming progress)
+    """
+    model, language, engine = _get_whisper_model(conn)
     lang_param = None if language == "auto" else language
 
-    segments, info = model.transcribe(
-        str(wav_path), beam_size=5, language=lang_param
-    )
+    # ── Faster-Whisper path (streaming) ──────────────────────────────
+    if engine == "whisper":
+        beam_row = conn.execute(
+            "SELECT value FROM config WHERE key='asr_beam_size'"
+        ).fetchone()
+        beam_size = int(beam_row["value"]) if beam_row else 5
 
-    total_duration = info.duration
-    last_progress = 25  # Whisper phase starts at 25 %
+        vad_row = conn.execute(
+            "SELECT value FROM config WHERE key='asr_vad_filter'"
+        ).fetchone()
+        vad_filter = vad_row["value"].lower() in ("true", "1", "yes") if vad_row else False
+
+        segments_iter, info = model.transcribe(
+            str(wav_path), beam_size=beam_size, language=lang_param,
+            vad_filter=vad_filter,
+            repetition_penalty=1.2,
+            no_repeat_ngram_size=3,
+            condition_on_previous_text=False,
+        )
+        total_duration = info.duration
+        last_progress = 25
+
+        conn.execute("BEGIN")
+        try:
+            idx = 0
+            for segment in segments_iter:
+                idx += 1
+                if idx % 10 == 0:
+                    with _state_lock:
+                        if video_id in _cancel_set:
+                            conn.execute("ROLLBACK")
+                            return
+                conn.execute(
+                    """INSERT INTO asr_sentences
+                       (video_id, paragraph_id, sentence_index,
+                        start_time, end_time, text)
+                       VALUES (?, NULL, ?, ?, ?, ?)""",
+                    (video_id, idx, round(segment.start, 2),
+                     round(segment.end, 2), segment.text),
+                )
+                if total_duration > 0:
+                    pct = segment.end / total_duration
+                    overall = 25 + int(pct * 44)
+                    if overall > last_progress and overall < 70:
+                        push_sselog("[PROGRESS]", str(overall))
+                        last_progress = overall
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+        return
+
+    # ── WhisperX path ───────────────────────────────────────────────
+    batch_size_row = conn.execute(
+        "SELECT value FROM config WHERE key='asr_batch_size'"
+    ).fetchone()
+    batch_size = int(batch_size_row["value"]) if batch_size_row else 32
+
+    push_sselog("[ASR]", "模型就绪，正在转录…")
+    push_sselog("[PROGRESS]", "30")
+
+    result = model.transcribe(
+        str(wav_path), batch_size=batch_size, language=lang_param
+    )
+    segments = result["segments"]
+
+    # Optional word alignment
+    align_row = conn.execute(
+        "SELECT value FROM config WHERE key='asr_word_align'"
+    ).fetchone()
+    do_align = align_row["value"].lower() in ("true", "1", "yes") if align_row else False
+
+    if do_align:
+        detected_lang = result.get("language", lang_param or "en")
+        push_sselog("[ASR]", f"加载对齐模型 (语言: {detected_lang})…")
+        push_sselog("[PROGRESS]", "32")
+        try:
+            model_a, metadata = whisperx.load_align_model(
+                language_code=detected_lang,
+                device=getattr(model, "device", "cuda"),
+            )
+            push_sselog("[ASR]", "正在对齐词级时间戳…")
+            push_sselog("[PROGRESS]", "35")
+            aligned = whisperx.align(
+                segments, model_a, metadata, str(wav_path),
+                device=getattr(model, "device", "cuda"),
+            )
+            segments = aligned["segments"]
+            push_sselog("[ASR]", "对齐完成")
+            push_sselog("[PROGRESS]", "40")
+            del model_a, metadata, aligned
+            import torch as _torch
+            if _torch.cuda.is_available():
+                _torch.cuda.empty_cache()
+        except Exception as exc:
+            push_sselog("[ASR]", f"词对齐失败，回退标点切分: {exc}")
+            segments = _split_segments_on_punctuation(segments)
+
+        gap_row = conn.execute(
+            "SELECT value FROM config WHERE key='asr_vad_silence'"
+        ).fetchone()
+        gap_threshold = float(gap_row["value"]) if gap_row else 0.5
+        push_sselog("[ASR]", f"gap_threshold={gap_threshold}s  raw={len(segments)}")
+        segments = _split_on_word_gaps(segments, gap_threshold)
+        push_sselog("[ASR]", f"after word-gap split → {len(segments)}")
+        segments = _merge_to_full_sentences(segments)
+        push_sselog("[ASR]", f"after full-sentence merge → {len(segments)}")
+    else:
+        # Fast path: no alignment, just split raw segments on punctuation
+        push_sselog("[ASR]", f"词对齐已禁用，标点切分 raw={len(segments)}")
+        segments = _split_segments_on_punctuation(segments)
+        # Fallback: split oversized segments without any sentence terminators
+        oversized = sum(1 for s in segments if len(s["text"]) > 150 and not re.search(r"[.!?。！？]", s["text"]))
+        if oversized:
+            new_segs = []
+            for s in segments:
+                if len(s["text"]) > 150 and not re.search(r"[.!?。！？]", s["text"]):
+                    txt = s["text"]
+                    dur = s["end"] - s["start"]
+                    chunk_size = max(80, len(txt) // max(1, len(txt) // 100))
+                    cur = 0
+                    cur_t = s["start"]
+                    while cur < len(txt):
+                        end = min(cur + chunk_size, len(txt))
+                        if end < len(txt):
+                            # Prefer space (EN), then CJK comma, then any boundary
+                            space = txt.rfind(" ", cur, end)
+                            if space > cur:
+                                end = space + 1
+                            else:
+                                comma = max(txt.rfind("、", cur, end), txt.rfind("，", cur, end))
+                                if comma > cur:
+                                    end = comma + 1
+                        new_segs.append({
+                            "start": round(cur_t, 2),
+                            "end": round(cur_t + dur * (end - cur) / len(txt), 2),
+                            "text": txt[cur:end].strip(),
+                        })
+                        cur_t += dur * (end - cur) / len(txt)
+                        cur = end
+                    continue
+                new_segs.append(s)
+            segments = new_segs
+            push_sselog("[ASR]", f"fallback chunk split → {len(segments)} segments")
+        else:
+            push_sselog("[ASR]", f"after punctuation split → {len(segments)} segments")
+
+    total_duration = segments[-1]["end"] if segments else 0.0
+    last_progress = 30
 
     conn.execute("BEGIN")
     try:
         for idx, segment in enumerate(segments, start=1):
-            # Cancel check every 10 segments
             if idx % 10 == 0:
                 with _state_lock:
                     if video_id in _cancel_set:
                         conn.execute("ROLLBACK")
                         return
-
             conn.execute(
                 """INSERT INTO asr_sentences
                    (video_id, paragraph_id, sentence_index,
                     start_time, end_time, text)
                    VALUES (?, NULL, ?, ?, ?, ?)""",
-                (video_id, idx, round(segment.start, 2), round(segment.end, 2), segment.text),
+                (video_id, idx, round(segment["start"], 2),
+                 round(segment["end"], 2), segment["text"]),
             )
-            # Real-time progress: map segment.end → 25‥69 %
             if total_duration > 0:
-                whisper_pct = segment.end / total_duration
-                overall = 25 + int(whisper_pct * 44)
+                pct = segment["end"] / total_duration
+                overall = 30 + int(pct * 39)
                 if overall > last_progress and overall < 70:
                     push_sselog("[PROGRESS]", str(overall))
                     last_progress = overall
@@ -242,67 +642,198 @@ def _run_whisper_asr(conn, video_id, wav_path):
         raise
 
 
-def _validate_llm_response(groups, total_sentences: int) -> list[dict]:
-    """Validate and auto-repair LLM paragraph merge response.
+def _breakpoints_to_groups(breakpoints, total_sentences: int) -> list[dict]:
+    """Convert LLM-returned break points into paragraph groups.
 
-    Checks structure, removes out-of-range / duplicate indices, and
-    appends any missing sentences as standalone paragraphs so the
-    pipeline never fails because of a few dropped sentences.
+    A break-point list [1, 5, 8, 15] with 20 total sentences produces:
+    paragraph 1: sentences [1,2,3,4], paragraph 2: [5,6,7], etc.
 
-    Returns the (possibly repaired) groups list.
+    This guarantees 100% sentence coverage by construction — no
+    sentence can be lost, eliminating the auto-repair path entirely.
     """
-    if not isinstance(groups, list):
+    if not isinstance(breakpoints, list):
         raise RuntimeError(
-            f"LLM 返回格式错误：期望 JSON 数组，实际收到 {type(groups).__name__}"
+            f"LLM 返回格式错误：期望 JSON 数组，实际收到 {type(breakpoints).__name__}"
         )
 
+    # --- Clean: deduplicate, keep only valid integers in range -------------
     seen: set[int] = set()
-    cleaned: list[dict] = []
-    for group in groups:
-        if not isinstance(group, dict):
-            raise RuntimeError(
-                f"LLM 返回格式错误：数组中元素应为对象，实际收到 {type(group).__name__}"
-            )
-        if "paragraph_index" not in group or "sentence_indices" not in group:
-            raise RuntimeError(
-                f"LLM 返回格式错误：缺少必要字段 paragraph_index / sentence_indices: {group}"
-            )
-        indices = group["sentence_indices"]
-        if not isinstance(indices, list):
-            raise RuntimeError(
-                f"LLM 返回格式错误：sentence_indices 应为数组: {group['sentence_indices']}"
-            )
+    cleaned: list[int] = []
+    for bp in breakpoints:
+        if not isinstance(bp, int):
+            continue  # skip non-integer
+        if bp < 1 or bp > total_sentences:
+            continue  # skip out-of-range
+        if bp in seen:
+            continue
+        seen.add(bp)
+        cleaned.append(bp)
 
-        kept: list[int] = []
-        for si in indices:
-            if not isinstance(si, int):
-                continue  # skip non-integer garbage
-            if si < 1 or si > total_sentences:
-                continue  # skip out-of-range
-            if si in seen:
-                continue  # skip duplicates (first occurrence wins)
-            seen.add(si)
-            kept.append(si)
+    if not cleaned:
+        cleaned = [1]  # fallback: single paragraph covering all sentences
 
-        if kept:
-            cleaned.append({**group, "sentence_indices": kept})
+    cleaned.sort()
 
-    # Auto-repair: append each missing sentence as a standalone paragraph
-    missing = sorted(set(range(1, total_sentences + 1)) - seen)
-    if missing:
-        next_idx = max((g["paragraph_index"] for g in cleaned), default=0) + 1
-        for si in missing:
-            cleaned.append(
-                {"paragraph_index": next_idx, "sentence_indices": [si]}
+    # Always start at sentence 1
+    if cleaned[0] != 1:
+        cleaned.insert(0, 1)
+
+    # --- Derive paragraph groups from break points -------------------------
+    groups: list[dict] = []
+    for i, start in enumerate(cleaned):
+        end = cleaned[i + 1] if i + 1 < len(cleaned) else total_sentences + 1
+        indices = list(range(start, end))
+        groups.append({
+            "paragraph_index": i + 1,
+            "sentence_indices": indices,
+        })
+
+    return groups
+
+
+def _persist_paragraphs(conn, video_id, sentences, groups):
+    """Insert paragraph groups into corpus_paragraphs and backfill asr_sentences."""
+    conn.execute("BEGIN")
+    try:
+        for group in groups:
+            para_idx = group["paragraph_index"]
+            indices = group["sentence_indices"]
+            group_sentences = [
+                s for s in sentences
+                if s["sentence_index"] in indices
+            ]
+            if not group_sentences:
+                continue
+            group_sentences.sort(key=lambda s: indices.index(s["sentence_index"]))
+            text = "".join(s["text"] for s in group_sentences)
+            start_time = round(group_sentences[0]["start_time"], 2)
+            end_time = round(group_sentences[-1]["end_time"], 2)
+            cursor = conn.execute(
+                """INSERT INTO corpus_paragraphs
+                   (video_id, paragraph_index, start_time, end_time, text)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (video_id, para_idx, start_time, end_time, text),
             )
-            next_idx += 1
-        push_sselog(
-            "[LLM]",
-            f"自动修复：LLM 遗漏 {len(missing)} 句 → 已补为独立段落 "
-            f"(sentence_index: {missing[:10]}{'…' if len(missing) > 10 else ''})",
+            paragraph_id = cursor.lastrowid
+            for si in indices:
+                conn.execute(
+                    """UPDATE asr_sentences
+                       SET paragraph_id=?
+                       WHERE video_id=? AND sentence_index=?""",
+                    (paragraph_id, video_id, si),
+                )
+        conn.execute(
+            "UPDATE videos SET status='done', error_message=NULL WHERE id=?",
+            (video_id,),
         )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
 
-    return cleaned
+
+def _embedding_merge(sentences, model_name="paraphrase-multilingual-MiniLM-L12-v2", percentile=30) -> list[dict]:
+    """Group sentences into paragraphs using embedding similarity.
+
+    Computes cosine similarity between consecutive sentences.  The
+    bottom *percentile*% are treated as semantic jumps → paragraph
+    boundary.  Falls back to time-gap-only (>3 s) when the embedding
+    model is unavailable.
+    """
+    total = len(sentences)
+    if total < 2:
+        return [{"paragraph_index": 1, "sentence_indices": [s["sentence_index"] for s in sentences]}], []
+
+    model = _get_embedding_model(model_name)
+    if model is None:
+        # Fallback: split on gaps > 3 seconds
+        groups = []
+        chunk = [sentences[0]["sentence_index"]]
+        for i in range(total - 1):
+            gap = sentences[i + 1]["start_time"] - sentences[i]["end_time"]
+            if gap > 3.0:
+                groups.append(chunk)
+                chunk = []
+            chunk.append(sentences[i + 1]["sentence_index"])
+        if chunk:
+            groups.append(chunk)
+        return [
+            {"paragraph_index": i + 1, "sentence_indices": g}
+            for i, g in enumerate(groups)
+        ], []
+
+    texts = [s["text"] for s in sentences]
+    embs = model.encode(texts, show_progress_bar=False)
+    sims = [float(embs[i] @ embs[i + 1]) for i in range(total - 1)]
+
+    # Dynamic threshold: mean - N * std_dev
+    # Higher sensitivity → lower threshold → more splits
+    mean_sim = sum(sims) / len(sims)
+    variance = sum((s - mean_sim) ** 2 for s in sims) / len(sims)
+    std_sim = variance ** 0.5
+    # Higher slider → more splits.  5 → mean-0.95σ (few), 95 → mean-0.05σ (many)
+    sensitivity = (100 - percentile) / 100.0
+    threshold = mean_sim - sensitivity * std_sim
+
+    # Build groups: split where similarity < threshold
+    groups = []
+    chunk = [sentences[0]["sentence_index"]]
+    for i in range(total - 1):
+        if sims[i] < threshold:
+            groups.append(chunk)
+            chunk = []
+        chunk.append(sentences[i + 1]["sentence_index"])
+    if chunk:
+        groups.append(chunk)
+
+    return [
+        {"paragraph_index": i + 1, "sentence_indices": g}
+        for i, g in enumerate(groups)
+    ], sims
+
+
+def _valley_merge(sentences, model_name, depth=0.15):
+    """Group sentences by detecting valley points in the similarity curve.
+
+    A valley is a local minimum where the similarity dips significantly
+    below its neighbours — regardless of absolute value.  *depth*
+    controls how deep a dip must be (0.05=shallow, 0.3=sharp).
+    """
+    total = len(sentences)
+    if total < 3:
+        return _embedding_merge(sentences, model_name, percentile=30)
+
+    model = _get_embedding_model(model_name)
+    if model is None:
+        return _embedding_merge(sentences, model_name, percentile=30)
+
+    texts = [s["text"] for s in sentences]
+    embs = model.encode(texts, show_progress_bar=False)
+    sims = [float(embs[i] @ embs[i + 1]) for i in range(total - 1)]
+
+    # Detect valleys: lowest point in 3-window with significant dip
+    valleys = set()
+    for i in range(1, len(sims) - 1):
+        left, mid, right = sims[i - 1], sims[i], sims[i + 1]
+        if mid < left and mid < right:
+            peak = max(left, right)
+            if peak > 0 and (peak - mid) / peak >= depth:
+                valleys.add(i)
+
+    # Build groups: split at each valley
+    groups, chunk = [], [sentences[0]["sentence_index"]]
+    for i in range(total - 1):
+        if i in valleys:
+            groups.append(chunk)
+            chunk = []
+        chunk.append(sentences[i + 1]["sentence_index"])
+    if chunk:
+        groups.append(chunk)
+
+    return [
+        {"paragraph_index": i + 1, "sentence_indices": g}
+        for i, g in enumerate(groups)
+    ], sims
 
 
 def _run_llm_paragraph_merge(conn, video_id: int) -> None:
@@ -366,16 +897,64 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
         }
         for s in sentences
     ]
+
+    # --- Merge mode ---------------------------------------------------------
+    row = conn.execute(
+        "SELECT value FROM config WHERE key='llm_merge_mode'"
+    ).fetchone()
+    merge_mode = row["value"] if row else "llm"
+
+    # Embedding-only mode: skip LLM entirely
+    if merge_mode == "embedding":
+        push_sselog("[LLM]", "合并模式: embedding")
+        emb_model = conn.execute(
+            "SELECT value FROM config WHERE key='llm_embedding_model'"
+        ).fetchone()
+        emb_model_name = emb_model["value"] if emb_model else "paraphrase-multilingual-MiniLM-L12-v2"
+        emb_thresh = conn.execute(
+            "SELECT value FROM config WHERE key='llm_embedding_threshold'"
+        ).fetchone()
+        emb_percentile = int(float(emb_thresh["value"])) if emb_thresh else 30
+        emb_strat_row = conn.execute(
+            "SELECT value FROM config WHERE key='llm_embedding_strategy'"
+        ).fetchone()
+        emb_strategy = emb_strat_row["value"] if emb_strat_row else "stddev"
+
+        if emb_strategy == "valley":
+            # Higher slider → lower depth threshold → more valleys detected
+            depth = (100 - emb_percentile) / 500.0  # 5→0.19, 50→0.10, 95→0.01
+            groups, sims = _valley_merge(sentences_payload, emb_model_name, depth)
+            push_sselog("[LLM]", f"valley merge (depth={depth:.2f}) → {len(groups)} paragraphs")
+        else:
+            groups, sims = _embedding_merge(sentences_payload, emb_model_name, emb_percentile)
+        # Store gap similarities for frontend display
+        conn.execute("BEGIN")
+        for i in range(total - 1):
+            conn.execute(
+                "UPDATE asr_sentences SET gap_similarity=? WHERE video_id=? AND sentence_index=?",
+                (round(sims[i], 4), video_id, i + 1),
+            )
+        conn.execute("COMMIT")
+        push_sselog("[LLM]", f"embedding merge → {len(groups)} paragraphs")
+        push_sselog("[PROGRESS]", "80")
+        push_sselog("[LLM]", f"parsed {len(groups)} paragraphs")
+        push_sselog("[PROGRESS]", "82")
+        push_sselog("[LLM]", f"merge 50% - {len(groups)} paragraphs")
+        push_sselog("[PROGRESS]", "85")
+        _persist_paragraphs(conn, video_id, sentences, groups)
+        push_sselog("[LLM]", f"merge 100% - {len(groups)} paragraphs")
+        push_sselog("[DONE]", f"paragraph merge done: {len(groups)} paragraphs")
+        push_sselog("[PROGRESS]", "100")
+        return
+
+    push_sselog("[LLM]", f"合并模式: {merge_mode}")
     payload_json = json.dumps(sentences_payload, ensure_ascii=False)
 
     # --- Chunking: split if payload exceeds ~10K tokens (30K chars) ---------
     # Conservative: qwen2.5 has 32K context; we target 10K input per chunk
     # to leave plenty of headroom for the model to think + output.
     MAX_PAYLOAD_CHARS = 30000
-    system_msg = (
-        "Output ONLY a JSON array, nothing else. "
-        "只输出 JSON 数组，不要任何其他内容。"
-    )
+    system_msg = "Output ONLY a JSON array, nothing else."
 
     def _call_llm_chunk(payload_str, label):
         # Retry loop: up to 3 attempts per chunk
@@ -494,96 +1073,126 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
 
     # Single chunk if it fits; otherwise split at sentence boundaries
     if len(payload_json) <= MAX_PAYLOAD_CHARS:
-        groups = _call_llm_chunk(payload_json, "")
-        if groups is None:
+        breakpoints = _call_llm_chunk(payload_json, "")
+        if breakpoints is None:
             return  # cancelled
         push_sselog("[PROGRESS]", "80")
     else:
-        # Split into chunks that each fit within MAX_PAYLOAD_CHARS
-        chunks = []
+        # Split into chunks that each fit within MAX_PAYLOAD_CHARS.
+        # Track the sentence range for each chunk so we can map the LLM's
+        # chunk-relative break points back to global sentence_index values.
+        chunks: list[tuple[str, int, int]] = []  # (json_str, first_global_idx, count)
         current = "["
-        for sp in sentences_payload:
+        chunk_start = 0  # index into sentences_payload
+        chunk_count = 0
+        for idx, sp in enumerate(sentences_payload):
             entry = json.dumps(sp, ensure_ascii=False)
             if len(current) + len(entry) + 2 > MAX_PAYLOAD_CHARS and current != "[":
-                chunks.append(current + "\n]")
+                chunks.append((current + "\n]", chunk_start, chunk_count))
                 current = "[" + entry
+                chunk_start = idx
+                chunk_count = 1
             else:
                 if current == "[":
                     current += entry
                 else:
                     current += "," + entry
+                chunk_count += 1
         if current != "[":
-            chunks.append(current + "\n]")
+            chunks.append((current + "\n]", chunk_start, chunk_count))
 
         push_sselog("[LLM]", f"input too long ({total} sentences), split into {len(chunks)} chunks...")
-        all_groups = []
-        para_offset = 0
-        for i, chunk_str in enumerate(chunks):
-            chunk_groups = _call_llm_chunk(chunk_str, f"Chunk {i+1}/{len(chunks)}")
-            if chunk_groups is None:
+        all_breakpoints: list[int] = []
+        for i, (chunk_str, chunk_start_idx, chunk_cnt) in enumerate(chunks):
+            chunk_bp = _call_llm_chunk(chunk_str, f"Chunk {i+1}/{len(chunks)}")
+            if chunk_bp is None:
                 return  # cancelled — caller handles cleanup
-            max_idx = 0
-            for g in chunk_groups:
-                g["paragraph_index"] += para_offset
-                if g["paragraph_index"] > max_idx:
-                    max_idx = g["paragraph_index"]
-            para_offset = max_idx
-            all_groups.extend(chunk_groups)
+            # Map chunk-relative break points to global sentence_index values
+            chunk_sentences = sentences_payload[chunk_start_idx:chunk_start_idx + chunk_cnt]
+            for bp in chunk_bp:
+                if isinstance(bp, int) and 1 <= bp <= chunk_cnt:
+                    all_breakpoints.append(chunk_sentences[bp - 1]["sentence_index"])
             pct = 75 + (i + 1) * 5 // len(chunks)
             push_sselog("[PROGRESS]", str(pct))
-        groups = all_groups
+        breakpoints = all_breakpoints
 
     # --- Cancel check -------------------------------------------------------
     with _state_lock:
         if video_id in _cancel_set:
             return
 
-    # --- Validate & auto-repair --------------------------------------------
-    groups = _validate_llm_response(groups, total)
+    # --- Convert break points → paragraph groups (guarantees 100% coverage) -
+    groups = _breakpoints_to_groups(breakpoints, total)
 
-    # --- Semantic break-point refinement ------------------------------------
+    # --- Semantic break-point refinement (optional) -------------------------
     # For each paragraph, check if there are natural sub-breaks using
     # embedding similarity + time gap.  LLM does the coarse grouping;
-    # embedding model does the fine splitting.
-    sent_by_index = {s["sentence_index"]: s for s in sentences}
-    refined_groups: list[dict] = []
-    split_count = 0
-    for g in groups:
-        indices = g["sentence_indices"]
-        para_sentences = [
-            {
-                "text": sent_by_index[si]["text"],
-                "start_time": sent_by_index[si]["start_time"],
-                "end_time": sent_by_index[si]["end_time"],
-                "sentence_index": si,
-            }
-            for si in indices
-        ]
-        breaks = _find_break_points(para_sentences)
-        if not breaks:
-            refined_groups.append(g)
-        else:
-            # Split at break points
-            start = 0
-            for bp in breaks:
+    # Semantic refinement: "hybrid" mode always runs it; "llm" never; "embedding" already returned.
+    do_refine = (merge_mode == "hybrid")
+
+    # Hybrid mode: read the user's chosen embedding model for refinement
+    if do_refine:
+        emb_model_row = conn.execute(
+            "SELECT value FROM config WHERE key='llm_embedding_model'"
+        ).fetchone()
+        emb_model_name = emb_model_row["value"] if emb_model_row else "paraphrase-multilingual-MiniLM-L12-v2"
+
+    if do_refine:
+        sent_by_index = {s["sentence_index"]: s for s in sentences}
+        refined_groups: list[dict] = []
+        split_count = 0
+        for g in groups:
+            indices = g["sentence_indices"]
+            para_sentences = [
+                {
+                    "text": sent_by_index[si]["text"],
+                    "start_time": sent_by_index[si]["start_time"],
+                    "end_time": sent_by_index[si]["end_time"],
+                    "sentence_index": si,
+                }
+                for si in indices
+            ]
+            breaks = _find_break_points(para_sentences, emb_model_name)
+            if not breaks:
+                refined_groups.append(g)
+            else:
+                # Split at break points
+                start = 0
+                for bp in breaks:
+                    refined_groups.append({
+                        "paragraph_index": 0,
+                        "sentence_indices": indices[start:bp],
+                    })
+                    start = bp
+                    split_count += 1
+                # Remainder after last break
                 refined_groups.append({
                     "paragraph_index": 0,
-                    "sentence_indices": indices[start:bp],
+                    "sentence_indices": indices[start:],
                 })
-                start = bp
-                split_count += 1
-            # Remainder after last break
-            refined_groups.append({
-                "paragraph_index": 0,
-                "sentence_indices": indices[start:],
-            })
 
-    if split_count:
-        groups = refined_groups
-        # Renumber
-        for i, g in enumerate(groups):
-            g["paragraph_index"] = i + 1
-        push_sselog("[LLM]", f"语义精修：找到 {split_count} 个自然断点")
+        if split_count:
+            groups = refined_groups
+            # Renumber
+            for i, g in enumerate(groups):
+                g["paragraph_index"] = i + 1
+            push_sselog("[LLM]", f"语义精修：找到 {split_count} 个自然断点")
+
+        # Store inter-sentence similarities for frontend display
+        model = _get_embedding_model(emb_model_name)
+        if model is not None:
+            texts = [s["text"] for s in sentences_payload]
+            embs = model.encode(texts, show_progress_bar=False)
+            conn.execute("BEGIN")
+            for i in range(total - 1):
+                sim = round(float(embs[i] @ embs[i + 1]), 4)
+                conn.execute(
+                    "UPDATE asr_sentences SET gap_similarity=? WHERE video_id=? AND sentence_index=?",
+                    (sim, video_id, i + 1),
+                )
+            conn.execute("COMMIT")
+    else:
+        push_sselog("[LLM]", "语义精修已禁用，跳过")
 
     push_sselog("[LLM]", f"parsed {len(groups)} paragraphs")
     push_sselog("[PROGRESS]", "82")
@@ -591,50 +1200,46 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
     push_sselog("[PROGRESS]", "85")
 
     # --- Transaction: persist paragraphs ----------------------------------
-    conn.execute("BEGIN")
-    try:
-        for group in groups:
-            para_idx = group["paragraph_index"]
-            indices = group["sentence_indices"]
-
-            group_sentences = [
-                s for s in sentences
-                if s["sentence_index"] in indices
-            ]
-            group_sentences.sort(key=lambda s: indices.index(s["sentence_index"]))
-
-            text = "".join(s["text"] for s in group_sentences)
-            start_time = round(group_sentences[0]["start_time"], 2)
-            end_time = round(group_sentences[-1]["end_time"], 2)
-
-            cursor = conn.execute(
-                """INSERT INTO corpus_paragraphs
-                   (video_id, paragraph_index, start_time, end_time, text)
-                   VALUES (?, ?, ?, ?, ?)""",
-                (video_id, para_idx, start_time, end_time, text),
-            )
-            paragraph_id = cursor.lastrowid
-
-            for si in indices:
-                conn.execute(
-                    """UPDATE asr_sentences
-                       SET paragraph_id=?
-                       WHERE video_id=? AND sentence_index=?""",
-                    (paragraph_id, video_id, si),
-                )
-
-        conn.execute(
-            "UPDATE videos SET status='done', error_message=NULL WHERE id=?",
-            (video_id,),
-        )
-        conn.execute("COMMIT")
-    except Exception:
-        conn.execute("ROLLBACK")
-        raise
+    _persist_paragraphs(conn, video_id, sentences, groups)
 
     push_sselog("[LLM]", f"merge 100% - {len(groups)} paragraphs")
     push_sselog("[DONE]", f"paragraph merge done: {len(groups)} paragraphs")
     push_sselog("[PROGRESS]", "100")
+
+
+def _unload_ollama_model(conn) -> None:
+    """Ask Ollama to unload the LLM and free its GPU memory.
+
+    Sends a tiny /api/chat request with ``keep_alive: 0`` so Ollama
+    drops the model immediately after responding.  Failures are
+    silent — Ollama may not be running or may already have unloaded.
+    """
+    row = conn.execute(
+        "SELECT value FROM config WHERE key='llm_endpoint'"
+    ).fetchone()
+    endpoint = row["value"] if row else "http://localhost:11434"
+
+    row = conn.execute(
+        "SELECT value FROM config WHERE key='llm_model'"
+    ).fetchone()
+    model_name = row["value"] if row else "qwen2.5:14b-instruct"
+
+    push_sselog("[LLM]", "正在释放 Ollama 显存…")
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            client.post(
+                f"{endpoint.rstrip('/')}/api/chat",
+                json={
+                    "model": model_name,
+                    "messages": [{"role": "user", "content": "."}],
+                    "keep_alive": 0,
+                    "stream": False,
+                },
+            )
+        push_sselog("[INFO]", "Ollama 显存已释放")
+    except Exception:
+        pass  # Ollama may already be unloaded or unreachable
+
 
 def _process_video_task(video_id: int) -> None:
     """Run the processing pipeline for one video: FFmpeg + Whisper ASR + LLM merge.
@@ -646,6 +1251,7 @@ def _process_video_task(video_id: int) -> None:
     Log events are pushed to the SSE stream at every key stage so the
     frontend console can show real-time progress.
     """
+    global _whisper_model, _whisper_model_config, _whisper_engine
     conn = get_db(str(DB_PATH))
     wav_path = None
     try:
@@ -666,8 +1272,20 @@ def _process_video_task(video_id: int) -> None:
             return
         video_path = PROJECT_ROOT / row["path"]
 
+        # --- Re-merge shortcut: skip ASR if sentences already exist ----------
+        existing = conn.execute(
+            "SELECT COUNT(*) FROM asr_sentences WHERE video_id=?",
+            (video_id,),
+        ).fetchone()
+        if existing and existing[0] > 0:
+            push_sselog("[INFO]", f"检测到 {existing[0]} 条已有 ASR 句子，跳过转录直接合并")
+            push_sselog("[PROGRESS]", "70")
+            _run_llm_paragraph_merge(conn, video_id)
+            _unload_ollama_model(conn)
+            return
+
         # --- Prepare output directory ----------------------------------------
-        tmp_dir = PROJECT_ROOT / "tmp"
+        tmp_dir = PROJECT_ROOT / os.environ.get("CORPUS_TMP_PATH", "tmp")
         tmp_dir.mkdir(parents=True, exist_ok=True)
         wav_path = tmp_dir / f"{video_id}.wav"
 
@@ -707,12 +1325,22 @@ def _process_video_task(video_id: int) -> None:
         push_sselog("[INFO]", f"音频提取完成，文件大小 {wav_size_mb:.1f}MB")
         push_sselog("[PROGRESS]", "20")
 
-        # ---- ASR phase: Faster-Whisper transcription -------------------------
-        push_sselog("[ASR]", "加载 Faster-Whisper 模型…")
+        # ---- ASR phase --------------------------------------------------------
+        engine_label = "WhisperX" if _whisper_engine == "whisperx" else "Whisper"
+        push_sselog("[ASR]", "加载 ASR 模型…")
         push_sselog("[PROGRESS]", "25")
         _run_whisper_asr(conn, video_id, wav_path)
         push_sselog("[PROGRESS]", "70")
-        push_sselog("[DONE]", "Whisper 转写完成 → asr_sentences")
+        push_sselog("[DONE]", f"ASR 转写完成 → asr_sentences")
+
+        # Free GPU memory after ASR
+        _whisper_model = None
+        _whisper_model_config = None
+        _whisper_engine = None
+        import torch as _torch
+        if _torch.cuda.is_available():
+            _torch.cuda.empty_cache()
+            push_sselog("[INFO]", "WhisperX 显存已释放")
 
         # Cancel check: stop was requested during Whisper
         with _state_lock:
@@ -739,6 +1367,9 @@ def _process_video_task(video_id: int) -> None:
             if wav_path.exists():
                 wav_path.unlink()
             # Status already set to 'done' by _run_llm_paragraph_merge
+
+        # Unload Ollama model to free GPU memory after everything else.
+        _unload_ollama_model(conn)
 
     except Exception as exc:
         # Push full traceback to SSE console
@@ -780,16 +1411,6 @@ async def lifespan(application: FastAPI):
     init_db(str(DB_PATH))
     _ensure_worker()
 
-    # --- Startup recovery: queue all pending videos ---------------------------
-    conn = get_db(str(DB_PATH))
-    pending_rows = conn.execute(
-        "SELECT id FROM videos WHERE status='pending' ORDER BY id"
-    ).fetchall()
-    conn.close()
-    for r in pending_rows:
-        _task_queue.put(r["id"])
-    if pending_rows:
-        push_sselog("[INFO]", f"启动恢复：{len(pending_rows)} 个 pending 视频已入队")
 
     yield
     # Shutdown: send sentinel to all subscriber queues so SSE generators exit
@@ -807,10 +1428,21 @@ VALID_CONFIG_KEYS = {
     "asr_model_size",
     "asr_device",
     "asr_language",
+    "asr_batch_size",
+    "asr_vad_silence",
+    "asr_engine",
+    "asr_word_align",
+    "asr_beam_size",
+    "asr_vad_filter",
+    "asr_num_workers",
     "llm_endpoint",
     "llm_model",
     "llm_temperature",
     "llm_prompt",
+    "llm_merge_mode",
+    "llm_embedding_model",
+    "llm_embedding_threshold",
+    "llm_embedding_strategy",
     "video_storage_path",
 }
 
@@ -830,7 +1462,11 @@ async def serve_db_viewer():
 @app.get("/corpus.db")
 async def serve_corpus_db():
     """Serve the SQLite database file for the DB viewer."""
-    return FileResponse(str(DB_PATH), media_type="application/octet-stream")
+    return FileResponse(
+        str(DB_PATH),
+        media_type="application/octet-stream",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+    )
 
 
 @app.get("/api/corpus/videos")
@@ -914,7 +1550,9 @@ async def upload_video(file: UploadFile = File(...)):
     row = conn.execute(
         "SELECT value FROM config WHERE key = 'video_storage_path'"
     ).fetchone()
-    storage_dir = PROJECT_ROOT / (row["value"] if row else "./videos")
+    config_path = row["value"] if row else "../00-data/uploadvideo"
+    # Allow env-var override (keeps test runs from touching production data).
+    storage_dir = PROJECT_ROOT / os.environ.get("CORPUS_VIDEO_PATH", config_path)
     storage_dir.mkdir(parents=True, exist_ok=True)
 
     # --- Generate a collision-free filename ---------------------------------
@@ -1063,6 +1701,45 @@ async def stop_video(video_id: int):
     return {"status": "ok", "video_id": video_id}
 
 
+def _delete_video_children(conn, video_id: int) -> None:
+    """Delete all rows from every table that references videos(id).
+
+    Discovers FK relationships dynamically so that any table with a
+    ``video_id`` column pointing to ``videos`` is cleaned up — no
+    hardcoded table list to maintain.
+    """
+    # Find every user-table that has a FK referencing videos(id).
+    # PRAGMA foreign_key_list returns bare tuples: (id, seq, table, from, to, ...)
+    fk_tables: list[str] = []
+    for (tname,) in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name != 'videos'"
+    ).fetchall():
+        fks = conn.execute(f"PRAGMA foreign_key_list({tname})").fetchall()
+        for fk in fks:
+            # fk[2] = referenced table, fk[4] = referenced column
+            if fk[2] == "videos" and fk[4] == "id":
+                fk_tables.append(tname)
+                break
+
+    # Delete from every FK-child table.  We loop multiple times in case
+    # of inter-table FKs (e.g. asr_sentences → corpus_paragraphs) —
+    # earlier deletes unblock later ones.
+    remaining = set(fk_tables)
+    while remaining:
+        for tname in sorted(remaining):
+            try:
+                conn.execute(f"DELETE FROM {tname} WHERE video_id=?", (video_id,))
+                remaining.discard(tname)
+            except sqlite3.OperationalError:
+                # Table doesn't exist in this DB instance (e.g. test vs prod);
+                # skip it — nothing to delete.
+                remaining.discard(tname)
+            except sqlite3.IntegrityError:
+                # Another FK-child still references rows in *this* table;
+                # we'll retry after the other table is cleared.
+                pass
+
+
 @app.delete("/api/corpus/video/{video_id}")
 async def delete_video(video_id: int):
     """Delete a video, its database rows, and its .mp4 file from disk.
@@ -1093,12 +1770,7 @@ async def delete_video(video_id: int):
             ).fetchone()
             if re_row and re_row["status"] == "processing":
                 _cancel_set.add(video_id)
-                conn.execute(
-                    "DELETE FROM asr_sentences WHERE video_id=?", (video_id,)
-                )
-                conn.execute(
-                    "DELETE FROM corpus_paragraphs WHERE video_id=?", (video_id,)
-                )
+                _delete_video_children(conn, video_id)
                 conn.execute(
                     "UPDATE videos SET status='pending', error_message=NULL "
                     "WHERE id=?",
@@ -1106,23 +1778,64 @@ async def delete_video(video_id: int):
                 )
                 conn.commit()
 
-    # Delete related data rows: asr_sentences first (FK to corpus_paragraphs),
-    # then corpus_paragraphs (FK to videos), then videos.
-    conn.execute("DELETE FROM asr_sentences WHERE video_id=?", (video_id,))
-    conn.execute("DELETE FROM corpus_paragraphs WHERE video_id=?", (video_id,))
+    # Delete ALL related data across every table that references videos.
+    # Uses dynamic FK discovery so new tables (e.g. course_topics) are
+    # automatically included — no manual enumeration needed.
+    _delete_video_children(conn, video_id)
     conn.execute("DELETE FROM videos WHERE id=?", (video_id,))
     conn.commit()
     conn.close()
 
-    # Remove the .mp4 file from disk (non-fatal: file may be locked by the
-    # streaming endpoint; stale files can be cleaned manually).
+    # Remove the .mp4 file from disk
     try:
         if video_path.exists():
             video_path.unlink()
-    except OSError:
-        pass
+            push_sselog("[INFO]", f"视频 {video_id} 已删除（含文件）")
+    except OSError as e:
+        push_sselog("[INFO]", f"视频 {video_id} DB 已删除，文件删除失败: {e}")
 
     push_sselog("[INFO]", f"视频 {video_id} 已删除")
+    return {"status": "ok", "video_id": video_id}
+
+
+@app.post("/api/corpus/remerge/{video_id}")
+async def remerge_video(video_id: int):
+    """Clear paragraph merge results, keep ASR sentences, and push to queue.
+
+    The worker detects existing asr_sentences and skips FFmpeg + Whisper,
+    going straight to LLM paragraph merge.
+    """
+    conn = get_db(str(DB_PATH))
+    row = conn.execute(
+        "SELECT id, status FROM videos WHERE id=?", (video_id,)
+    ).fetchone()
+
+    if row is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Video not found")
+
+    conn.execute("BEGIN")
+    try:
+        # Must clear FK references BEFORE deleting parent rows
+        conn.execute(
+            "UPDATE asr_sentences SET paragraph_id=NULL WHERE video_id=?",
+            (video_id,),
+        )
+        conn.execute(
+            "DELETE FROM corpus_paragraphs WHERE video_id=?", (video_id,)
+        )
+        conn.execute(
+            "UPDATE videos SET status='pending', error_message=NULL WHERE id=?",
+            (video_id,),
+        )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        conn.close()
+        raise
+    conn.close()
+
+    push_sselog("[INFO]", f"视频 {video_id} 已重置为 re-merge，请手动点击 start")
     return {"status": "ok", "video_id": video_id}
 
 
@@ -1146,8 +1859,7 @@ async def reprocess_video(video_id: int):
         conn.close()
         raise HTTPException(status_code=404, detail="Video not found")
 
-    conn.execute("DELETE FROM asr_sentences WHERE video_id=?", (video_id,))
-    conn.execute("DELETE FROM corpus_paragraphs WHERE video_id=?", (video_id,))
+    _delete_video_children(conn, video_id)
     conn.execute(
         "UPDATE videos SET status='pending', error_message=NULL WHERE id=?",
         (video_id,),
@@ -1289,7 +2001,7 @@ async def get_video_detail(video_id: int):
             }
 
             sentences = conn.execute(
-                """SELECT id, sentence_index, start_time, end_time, text
+                """SELECT id, sentence_index, start_time, end_time, text, gap_similarity
                    FROM asr_sentences
                    WHERE video_id=? AND paragraph_id=?
                    ORDER BY sentence_index""",
@@ -1303,6 +2015,7 @@ async def get_video_detail(video_id: int):
                     "start_time": sent["start_time"],
                     "end_time": sent["end_time"],
                     "text": sent["text"],
+                    "gap_similarity": sent["gap_similarity"],
                 })
 
             video_data["paragraphs"].append(para_dict)
@@ -1311,7 +2024,7 @@ async def get_video_detail(video_id: int):
         # single synthetic paragraph so the frontend can display them in real
         # time while the pipeline is still in progress.
         raw_sentences = conn.execute(
-            """SELECT id, sentence_index, start_time, end_time, text
+            """SELECT id, sentence_index, start_time, end_time, text, gap_similarity
                FROM asr_sentences
                WHERE video_id=? AND paragraph_id IS NULL
                ORDER BY sentence_index""",
@@ -1336,6 +2049,7 @@ async def get_video_detail(video_id: int):
                         "start_time": s["start_time"],
                         "end_time": s["end_time"],
                         "text": s["text"],
+                        "gap_similarity": s["gap_similarity"],
                     }
                     for s in raw_sentences
                 ],
@@ -1551,6 +2265,12 @@ async def save_paragraphs(video_id: int, payload: list[dict]):
 # ---------------------------------------------------------------------------
 # db-viewer: schema + table data
 # ---------------------------------------------------------------------------
+
+
+@app.get("/api/corpus/db-path")
+async def get_db_path():
+    """Return the absolute filesystem path of the SQLite database."""
+    return {"absolute_path": str(DB_PATH.resolve())}
 
 
 @app.get("/api/corpus/db-schema")

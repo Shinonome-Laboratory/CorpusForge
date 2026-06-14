@@ -22,8 +22,8 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from database import get_db
 
-DB_PATH = PROJECT_ROOT / "corpus.db"
-STORAGE_DIR = PROJECT_ROOT / "videos"
+DB_PATH = PROJECT_ROOT / "../00-data/corpus_test.db"
+STORAGE_DIR = PROJECT_ROOT / "../00-data/uploadvideo_test"
 
 
 # ---------------------------------------------------------------------------
@@ -52,14 +52,14 @@ def clean_db_and_dirs():
     _truncate_all_tables()
     if STORAGE_DIR.exists():
         shutil.rmtree(str(STORAGE_DIR))
-    if (PROJECT_ROOT / "tmp").exists():
-        shutil.rmtree(str(PROJECT_ROOT / "tmp"))
+    if (PROJECT_ROOT / "tmp_test").exists():
+        shutil.rmtree(str(PROJECT_ROOT / "tmp_test"))
     yield
     _truncate_all_tables()
     if STORAGE_DIR.exists():
         shutil.rmtree(str(STORAGE_DIR))
-    if (PROJECT_ROOT / "tmp").exists():
-        shutil.rmtree(str(PROJECT_ROOT / "tmp"))
+    if (PROJECT_ROOT / "tmp_test").exists():
+        shutil.rmtree(str(PROJECT_ROOT / "tmp_test"))
 
 
 @pytest.fixture

@@ -33,9 +33,9 @@ from database import get_db
 # Helpers
 # ---------------------------------------------------------------------------
 
-DB_PATH = PROJECT_ROOT / "corpus.db"
-STORAGE_DIR = PROJECT_ROOT / "videos"
-TMP_DIR = PROJECT_ROOT / "tmp"
+DB_PATH = PROJECT_ROOT / "../00-data/corpus_test.db"
+STORAGE_DIR = PROJECT_ROOT / "../00-data/uploadvideo_test"
+TMP_DIR = PROJECT_ROOT / "tmp_test"
 
 
 def _truncate_all_tables():
@@ -103,6 +103,9 @@ def clean_db_and_dirs():
         main._cancel_set.clear()
     main._whisper_model = None
     main._whisper_model_config = None
+    main._whisper_engine = None
+    main._embedding_model = None
+    main._embedding_model_name = None
     yield
     _truncate_all_tables()
     if STORAGE_DIR.exists():

@@ -2,14 +2,31 @@
 
 import sqlite3
 
-# 默认 LLM 段落聚合提示词（最简版：粗分组，精修交给 embedding+gap）
+# 默认 LLM 段落聚合提示词（断点模式：LLM 只输出段落起始位置，代码推导分组）
 _LLM_DEFAULT_PROMPT = (
-    "Group the ASR sentences below into paragraphs by topic coherence.\n"
-    "Consecutive sentences on the same topic -> merge.\n"
-    "Topic shift -> split.\n"
+    "Below is a spoken transcript split into ASR sentences.  For EACH\n"
+    "sentence, decide whether it can stand ALONE as a complete Minimal\n"
+    "Idea Unit (MIU) — a self-contained thought.\n"
     "\n"
-    "Output ONLY a JSON array. No other text.\n"
-    "Format: [{\"paragraph_index\":1,\"sentence_indices\":[1,2]},...]\n"
+    "A sentence CAN stand alone when it has a clear subject + predicate\n"
+    "and expresses a whole point without needing another sentence to\n"
+    "finish it.  Most sentences in a lecture meet this bar.\n"
+    "\n"
+    "A sentence CANNOT stand alone when it is:\n"
+    "- A fragment cut mid-clause (\"So back in the days,\" → needs \"each\n"
+    "  vendor had their own protocols\" to be complete).\n"
+    "- A question whose answer is the next sentence.\n"
+    "- Ending mid-thought with \"and\", \"but\", \"so\", \"because\" — the\n"
+    "  next sentence is the rest of the SAME clause.\n"
+    "\n"
+    "RULES for building the output list:\n"
+    "- Sentence 1 always starts the first MIU.\n"
+    "- For each subsequent sentence N:\n"
+    "    If N can stand ALONE → N starts a NEW MIU.\n"
+    "    If N CANNOT stand alone → N belongs to the SAME MIU as N-1.\n"
+    "\n"
+    "Output the sentence_index of every sentence that starts a new MIU.\n"
+    "Output ONLY a JSON array of integers. No other text.\n"
     "\n"
     "ASR sentences:"
 )
@@ -18,11 +35,22 @@ CONFIG_DEFAULTS = [
     ("asr_model_size", "medium"),
     ("asr_device", "auto"),
     ("asr_language", "auto"),
+    ("asr_batch_size", "32"),
+    ("asr_vad_silence", "0.5"),
+    ("asr_engine", "whisperx"),
+    ("asr_word_align", "false"),
+    ("asr_beam_size", "5"),
+    ("asr_vad_filter", "false"),
+    ("asr_num_workers", "1"),
     ("llm_endpoint", "http://localhost:11434"),
     ("llm_model", "qwen2.5:14b-instruct"),
     ("llm_temperature", "0.0"),
     ("llm_prompt", _LLM_DEFAULT_PROMPT),
-    ("video_storage_path", "./videos/"),
+    ("llm_merge_mode", "llm"),
+    ("llm_embedding_model", "paraphrase-multilingual-MiniLM-L12-v2"),
+    ("llm_embedding_threshold", "30"),
+    ("llm_embedding_strategy", "stddev"),
+    ("video_storage_path", "../00-data/uploadvideo/"),
 ]
 
 SCHEMA_SQL = """
@@ -50,6 +78,7 @@ CREATE TABLE IF NOT EXISTS asr_sentences (
     start_time      REAL    NOT NULL,
     end_time        REAL    NOT NULL,
     text            TEXT    NOT NULL,
+    gap_similarity  REAL,
     FOREIGN KEY (video_id)     REFERENCES videos(id),
     FOREIGN KEY (paragraph_id) REFERENCES corpus_paragraphs(id)
 );
@@ -82,6 +111,11 @@ def init_db(db_path: str) -> None:
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(SCHEMA_SQL)
+    # Migration: add gap_similarity column to existing asr_sentences tables
+    try:
+        conn.execute("ALTER TABLE asr_sentences ADD COLUMN gap_similarity REAL")
+    except sqlite3.OperationalError:
+        pass  # column already exists
     conn.executemany(
         "INSERT OR IGNORE INTO config (key, value) VALUES (?, ?)",
         CONFIG_DEFAULTS,

@@ -32,26 +32,16 @@ from database import get_db
 # Helpers
 # ---------------------------------------------------------------------------
 
-DB_PATH = PROJECT_ROOT / "corpus.db"
-STORAGE_DIR = PROJECT_ROOT / "videos"
-TMP_DIR = PROJECT_ROOT / "tmp"
-
-
-# Lightweight Whisper mock helpers (needed now that the pipeline includes ASR)
-class _MockSegment:
-    """Simulates a faster-whisper segment object."""
-
-    def __init__(self, start, end, text):
-        self.start = start
-        self.end = end
-        self.text = text
+DB_PATH = PROJECT_ROOT / "../00-data/corpus_test.db"
+STORAGE_DIR = PROJECT_ROOT / "../00-data/uploadvideo_test"
+TMP_DIR = PROJECT_ROOT / "tmp_test"
 
 
 def _make_mock_segments():
-    """Return a short list of mock segments for pipeline tests."""
+    """Return a short list of mock segments for pipeline tests (WhisperX format)."""
     return [
-        _MockSegment(0.0, 1.5, "test sentence one"),
-        _MockSegment(1.5, 3.0, "test sentence two"),
+        {"start": 0.0, "end": 1.5, "text": "test sentence one"},
+        {"start": 1.5, "end": 3.0, "text": "test sentence two"},
     ]
 
 
@@ -120,6 +110,18 @@ def clean_db_and_dirs():
     import main
     main._whisper_model = None
     main._whisper_model_config = None
+    main._whisper_engine = None
+    main._embedding_model = None
+    main._embedding_model_name = None
+
+    # Mock alignment to avoid downloading wav2vec2 (360 MB)
+    _orig_align = getattr(main.whisperx, "load_align_model", None)
+    _orig_align_fn = getattr(main.whisperx, "align", None)
+    if main.whisperx is not None:
+        main.whisperx.load_align_model = MagicMock()
+        def _passthrough_align(segments, *args, **kwargs):
+            return {"segments": segments}
+        main.whisperx.align = _passthrough_align
 
     _truncate_all_tables()
     if STORAGE_DIR.exists():
@@ -127,6 +129,11 @@ def clean_db_and_dirs():
     if TMP_DIR.exists():
         shutil.rmtree(str(TMP_DIR))
     yield
+    if main.whisperx is not None:
+        if _orig_align is not None:
+            main.whisperx.load_align_model = _orig_align
+        if _orig_align_fn is not None:
+            main.whisperx.align = _orig_align_fn
     _truncate_all_tables()
     if STORAGE_DIR.exists():
         shutil.rmtree(str(STORAGE_DIR))
@@ -265,7 +272,7 @@ def test_status_flows_pending_to_processing(client, sample_mp4):
     _create_dummy_wav(video_id)
 
     mock_model = MagicMock()
-    mock_model.transcribe.return_value = (_make_mock_segments(), None)
+    mock_model.transcribe.return_value = {"segments": _make_mock_segments()}
 
     # Use an Event to hold the worker inside the FFmpeg call so we can observe
     # the intermediate 'processing' state.
@@ -283,7 +290,7 @@ def test_status_flows_pending_to_processing(client, sample_mp4):
         return original_run(args, **kwargs)
 
     with patch("subprocess.run", side_effect=mock_run):
-        with patch("main.WhisperModel", return_value=mock_model), \
+        with patch("main.whisperx.load_model", return_value=mock_model), \
              patch("main._run_llm_paragraph_merge", side_effect=_mock_llm_merge):
             resp = client.post(f"/api/corpus/process/{video_id}")
             assert resp.status_code == 202
@@ -318,11 +325,11 @@ def test_ffmpeg_success_cleans_up_wav(client, sample_mp4):
     _create_dummy_wav(video_id)
 
     mock_model = MagicMock()
-    mock_model.transcribe.return_value = (_make_mock_segments(), None)
+    mock_model.transcribe.return_value = {"segments": _make_mock_segments()}
 
     with patch("subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
-        with patch("main.WhisperModel", return_value=mock_model), \
+        with patch("main.whisperx.load_model", return_value=mock_model), \
              patch("main._run_llm_paragraph_merge", side_effect=_mock_llm_merge):
             resp = client.post(f"/api/corpus/process/{video_id}")
             assert resp.status_code == 202
@@ -333,7 +340,7 @@ def test_ffmpeg_success_cleans_up_wav(client, sample_mp4):
             assert row["status"] == "done", f"Expected 'done', got '{row['status']}'"
 
     # Verify no .wav files remain in tmp/ for this video_id
-    tmp_dir = PROJECT_ROOT / "tmp"
+    tmp_dir = TMP_DIR
     if tmp_dir.exists():
         wav_files = list(tmp_dir.glob(f"{video_id}*"))
         assert len(wav_files) == 0, f"Expected no .wav files, found: {wav_files}"
@@ -382,7 +389,7 @@ def test_ffmpeg_failure_preserves_wav_file(client, sample_mp4):
     """
     video_id = upload_video(client, sample_mp4)
 
-    tmp_dir = PROJECT_ROOT / "tmp"
+    tmp_dir = TMP_DIR
     tmp_dir.mkdir(parents=True, exist_ok=True)
     dummy_wav = tmp_dir / f"{video_id}.wav"
     dummy_wav.write_bytes(b"dummy wav data")
@@ -424,7 +431,7 @@ def test_queue_serial_processing(client, sample_mp4):
     _create_dummy_wav(video_id_2)
 
     mock_model = MagicMock()
-    mock_model.transcribe.return_value = (_make_mock_segments(), None)
+    mock_model.transcribe.return_value = {"segments": _make_mock_segments()}
 
     # Use events to control when each FFmpeg call completes.
     v1_started = threading.Event()
@@ -451,7 +458,7 @@ def test_queue_serial_processing(client, sample_mp4):
         return original_run(args, **kwargs)
 
     with patch("subprocess.run", side_effect=mock_run):
-        with patch("main.WhisperModel", return_value=mock_model), \
+        with patch("main.whisperx.load_model", return_value=mock_model), \
              patch("main._run_llm_paragraph_merge", side_effect=_mock_llm_merge):
             # Submit video 1
             resp1 = client.post(f"/api/corpus/process/{video_id_1}")

@@ -18,9 +18,14 @@ __pycache__/
 
 # Temporary audio files (ASR intermediates)
 tmp/*.wav
+tmp_test/*.wav
 
 # Video source files (large binaries)
-videos/*.mp4
+../00-data/uploadvideo/*.mp4
+
+# Test artifacts (databases, uploaded files)
+../00-data/corpus_test.db*
+../00-data/uploadvideo_test/
 
 # Claude local settings (user-specific, not project-shared)
 .claude/settings.local.json
@@ -34,3 +39,4 @@ docs/
 # OS
 .DS_Store
 Thumbs.db
+videos/

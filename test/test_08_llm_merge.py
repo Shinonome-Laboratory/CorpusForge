@@ -31,9 +31,9 @@ from database import get_db
 # Helpers
 # ---------------------------------------------------------------------------
 
-DB_PATH = PROJECT_ROOT / "corpus.db"
-STORAGE_DIR = PROJECT_ROOT / "videos"
-TMP_DIR = PROJECT_ROOT / "tmp"
+DB_PATH = PROJECT_ROOT / "../00-data/corpus_test.db"
+STORAGE_DIR = PROJECT_ROOT / "../00-data/uploadvideo_test"
+TMP_DIR = PROJECT_ROOT / "tmp_test"
 
 
 def _truncate_all_tables():
@@ -61,6 +61,19 @@ def clean_db_and_dirs():
     import main
     main._whisper_model = None
     main._whisper_model_config = None
+    main._whisper_engine = None
+    main._embedding_model = None
+    main._embedding_model_name = None
+    main.SentenceTransformer = None  # Prevent embedding model loading
+
+    # Mock alignment to avoid downloading wav2vec2 (360 MB)
+    _orig_align = getattr(main.whisperx, "load_align_model", None)
+    _orig_align_fn = getattr(main.whisperx, "align", None)
+    if main.whisperx is not None:
+        main.whisperx.load_align_model = MagicMock()
+        def _passthrough_align(segments, *args, **kwargs):
+            return {"segments": segments}
+        main.whisperx.align = _passthrough_align
 
     _truncate_all_tables()
     if STORAGE_DIR.exists():
@@ -68,6 +81,11 @@ def clean_db_and_dirs():
     if TMP_DIR.exists():
         shutil.rmtree(str(TMP_DIR))
     yield
+    if main.whisperx is not None:
+        if _orig_align is not None:
+            main.whisperx.load_align_model = _orig_align
+        if _orig_align_fn is not None:
+            main.whisperx.align = _orig_align_fn
     _truncate_all_tables()
     if STORAGE_DIR.exists():
         shutil.rmtree(str(STORAGE_DIR))
@@ -138,55 +156,54 @@ def _wait_for_status(video_id, statuses, timeout=5.0):
 # Mock helpers
 # ---------------------------------------------------------------------------
 
-class MockSegment:
-    """Simulates a faster-whisper segment object with .start, .end, .text."""
-
-    def __init__(self, start, end, text):
-        self.start = start
-        self.end = end
-        self.text = text
-
-
 def _make_mock_segments():
-    """Return 5 mock segments covering a typical short transcription."""
+    """Return 5 mock segments covering a typical short transcription (WhisperX format)."""
     return [
-        MockSegment(0.0, 1.0, "你好"),
-        MockSegment(1.0, 2.0, "世界"),
-        MockSegment(2.0, 3.5, "这是"),
-        MockSegment(3.5, 5.0, "测试内容"),
-        MockSegment(5.0, 7.0, "再见"),
+        {"start": 0.0, "end": 1.0, "text": "你好"},
+        {"start": 1.0, "end": 2.0, "text": "世界"},
+        {"start": 2.0, "end": 3.5, "text": "这是"},
+        {"start": 3.5, "end": 5.0, "text": "测试内容"},
+        {"start": 5.0, "end": 7.0, "text": "再见"},
     ]
 
 
 def _make_llm_response_json():
-    """Return the expected LLM paragraph merge JSON string.
+    """Return the expected LLM breakpoint JSON string.
 
-    Merges 5 sentences into 3 paragraphs:
+    5 sentences, 3 paragraphs starting at sentences 1, 3, 5:
       Paragraph 1: sentences [1, 2] -> "你好世界"
       Paragraph 2: sentences [3, 4] -> "这是测试内容"
       Paragraph 3: sentence  [5]    -> "再见"
     """
     import json
-    groups = [
-        {"paragraph_index": 1, "sentence_indices": [1, 2]},
-        {"paragraph_index": 2, "sentence_indices": [3, 4]},
-        {"paragraph_index": 3, "sentence_indices": [5]},
-    ]
-    return json.dumps(groups, ensure_ascii=False)
+    breakpoints = [1, 3, 5]
+    return json.dumps(breakpoints, ensure_ascii=False)
 
 
 def _make_mock_httpx_response(content_json_str, status_code=200):
-    """Build a mock httpx response that mimics Ollama's /api/chat format."""
-    mock_resp = MagicMock()
-    mock_resp.status_code = status_code
-    mock_resp.json.return_value = {
-        "model": "qwen2.5:14b-instruct",
-        "message": {
-            "role": "assistant",
-            "content": content_json_str,
-        },
-    }
-    return mock_resp
+    """Build a mock httpx response that mimics Ollama's streaming /api/chat.
+
+    Splits the JSON content character-by-character into individual
+    ``{"message":{"content":"x"}}`` chunks so the streaming parser in
+    ``_call_llm_chunk`` can reassemble the response.
+    """
+    import json
+    chunks = [
+        json.dumps({"message": {"content": ch}})
+        for ch in content_json_str
+    ]
+
+    mock_stream = MagicMock()
+    mock_stream.status_code = status_code
+    mock_stream.iter_lines.return_value = iter(chunks)
+    mock_stream.__enter__.return_value = mock_stream
+    mock_stream.__exit__.return_value = False
+
+    mock_client = MagicMock()
+    mock_client.stream.return_value = mock_stream
+    mock_client.__enter__.return_value = mock_client
+    mock_client.__exit__.return_value = False
+    return mock_client
 
 
 def _create_dummy_wav(video_id):
@@ -213,20 +230,15 @@ def test_llm_called_after_asr_success(client, sample_mp4):
 
     segments = _make_mock_segments()
     mock_model_instance = MagicMock()
-    mock_model_instance.transcribe.return_value = (segments, None)
+    mock_model_instance.transcribe.return_value = {"segments": segments}
 
-    mock_httpx_resp = _make_mock_httpx_response(_make_llm_response_json())
+    mock_client = _make_mock_httpx_response(_make_llm_response_json())
 
     with patch("subprocess.run") as mock_ffmpeg:
         mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
-        with patch("main.WhisperModel", return_value=mock_model_instance):
-            with patch("httpx.Client") as mock_httpx_client_cls:
-                mock_client_instance = MagicMock()
-                mock_client_instance.__enter__.return_value = mock_client_instance
-                mock_client_instance.__exit__.return_value = False
-                mock_client_instance.post.return_value = mock_httpx_resp
-                mock_httpx_client_cls.return_value = mock_client_instance
+        with patch("main.whisperx.load_model", return_value=mock_model_instance):
+            with patch("httpx.Client", return_value=mock_client):
 
                 resp = client.post(f"/api/corpus/process/{video_id}")
                 assert resp.status_code == 202
@@ -237,12 +249,12 @@ def test_llm_called_after_asr_success(client, sample_mp4):
                     f"Expected 'done', got '{row['status']}'"
                 )
 
-                # LLM API was called
-                mock_client_instance.post.assert_called_once()
-                call_args = mock_client_instance.post.call_args
-                # Verify the URL includes /api/chat
+                # LLM API was called via streaming
+                mock_client.stream.assert_called_once()
+                call_args = mock_client.stream.call_args
+                # Verify the URL includes /api/chat (URL is 2nd positional arg)
                 assert call_args is not None
-                url = call_args[0][0] if call_args[0] else ""
+                url = call_args[0][1] if len(call_args[0]) > 1 else ""
                 assert "/api/chat" in url, f"Expected /api/chat in URL, got '{url}'"
 
 
@@ -254,20 +266,15 @@ def test_paragraphs_inserted_on_success(client, sample_mp4):
 
     segments = _make_mock_segments()
     mock_model_instance = MagicMock()
-    mock_model_instance.transcribe.return_value = (segments, None)
+    mock_model_instance.transcribe.return_value = {"segments": segments}
 
-    mock_httpx_resp = _make_mock_httpx_response(_make_llm_response_json())
+    mock_client = _make_mock_httpx_response(_make_llm_response_json())
 
     with patch("subprocess.run") as mock_ffmpeg:
         mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
-        with patch("main.WhisperModel", return_value=mock_model_instance):
-            with patch("httpx.Client") as mock_httpx_client_cls:
-                mock_client_instance = MagicMock()
-                mock_client_instance.__enter__.return_value = mock_client_instance
-                mock_client_instance.__exit__.return_value = False
-                mock_client_instance.post.return_value = mock_httpx_resp
-                mock_httpx_client_cls.return_value = mock_client_instance
+        with patch("main.whisperx.load_model", return_value=mock_model_instance):
+            with patch("httpx.Client", return_value=mock_client):
 
                 resp = client.post(f"/api/corpus/process/{video_id}")
                 assert resp.status_code == 202
@@ -303,20 +310,15 @@ def test_paragraph_time_bounds_match_sentences(client, sample_mp4):
 
     segments = _make_mock_segments()
     mock_model_instance = MagicMock()
-    mock_model_instance.transcribe.return_value = (segments, None)
+    mock_model_instance.transcribe.return_value = {"segments": segments}
 
-    mock_httpx_resp = _make_mock_httpx_response(_make_llm_response_json())
+    mock_client = _make_mock_httpx_response(_make_llm_response_json())
 
     with patch("subprocess.run") as mock_ffmpeg:
         mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
-        with patch("main.WhisperModel", return_value=mock_model_instance):
-            with patch("httpx.Client") as mock_httpx_client_cls:
-                mock_client_instance = MagicMock()
-                mock_client_instance.__enter__.return_value = mock_client_instance
-                mock_client_instance.__exit__.return_value = False
-                mock_client_instance.post.return_value = mock_httpx_resp
-                mock_httpx_client_cls.return_value = mock_client_instance
+        with patch("main.whisperx.load_model", return_value=mock_model_instance):
+            with patch("httpx.Client", return_value=mock_client):
 
                 resp = client.post(f"/api/corpus/process/{video_id}")
                 assert resp.status_code == 202
@@ -353,20 +355,15 @@ def test_paragraph_id_backfilled_to_sentences(client, sample_mp4):
 
     segments = _make_mock_segments()
     mock_model_instance = MagicMock()
-    mock_model_instance.transcribe.return_value = (segments, None)
+    mock_model_instance.transcribe.return_value = {"segments": segments}
 
-    mock_httpx_resp = _make_mock_httpx_response(_make_llm_response_json())
+    mock_client = _make_mock_httpx_response(_make_llm_response_json())
 
     with patch("subprocess.run") as mock_ffmpeg:
         mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
-        with patch("main.WhisperModel", return_value=mock_model_instance):
-            with patch("httpx.Client") as mock_httpx_client_cls:
-                mock_client_instance = MagicMock()
-                mock_client_instance.__enter__.return_value = mock_client_instance
-                mock_client_instance.__exit__.return_value = False
-                mock_client_instance.post.return_value = mock_httpx_resp
-                mock_httpx_client_cls.return_value = mock_client_instance
+        with patch("main.whisperx.load_model", return_value=mock_model_instance):
+            with patch("httpx.Client", return_value=mock_client):
 
                 resp = client.post(f"/api/corpus/process/{video_id}")
                 assert resp.status_code == 202
@@ -411,21 +408,16 @@ def test_llm_bad_response_sets_failed_status(client, sample_mp4):
 
     segments = _make_mock_segments()
     mock_model_instance = MagicMock()
-    mock_model_instance.transcribe.return_value = (segments, None)
+    mock_model_instance.transcribe.return_value = {"segments": segments}
 
     # Bad response: not valid JSON
-    mock_httpx_resp = _make_mock_httpx_response("this is not json at all")
+    mock_client = _make_mock_httpx_response("this is not json at all")
 
     with patch("subprocess.run") as mock_ffmpeg:
         mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
-        with patch("main.WhisperModel", return_value=mock_model_instance):
-            with patch("httpx.Client") as mock_httpx_client_cls:
-                mock_client_instance = MagicMock()
-                mock_client_instance.__enter__.return_value = mock_client_instance
-                mock_client_instance.__exit__.return_value = False
-                mock_client_instance.post.return_value = mock_httpx_resp
-                mock_httpx_client_cls.return_value = mock_client_instance
+        with patch("main.whisperx.load_model", return_value=mock_model_instance):
+            with patch("httpx.Client", return_value=mock_client):
 
                 resp = client.post(f"/api/corpus/process/{video_id}")
                 assert resp.status_code == 202
@@ -441,151 +433,132 @@ def test_llm_bad_response_sets_failed_status(client, sample_mp4):
 
 
 def test_llm_extra_sentence_indices_sets_failed(client, sample_mp4):
-    """When LLM returns sentence_indices beyond the valid range, status='failed'."""
+    """Out-of-range break points are silently filtered; pipeline completes 'done'."""
     video_id = upload_video(client, sample_mp4)
     _create_dummy_wav(video_id)
 
     segments = _make_mock_segments()  # 5 sentences
     mock_model_instance = MagicMock()
-    mock_model_instance.transcribe.return_value = (segments, None)
+    mock_model_instance.transcribe.return_value = {"segments": segments}
 
-    # Bad response: references sentence_index 99 (out of range)
+    # Breakpoint 99 is out of range, will be filtered; only [1, 3] remain
     import json
-    bad_groups = [
-        {"paragraph_index": 1, "sentence_indices": [1, 2]},
-        {"paragraph_index": 2, "sentence_indices": [3, 99]},  # 99 out of range
-    ]
-    mock_httpx_resp = _make_mock_httpx_response(
-        json.dumps(bad_groups, ensure_ascii=False)
+    bad_breakpoints = [1, 3, 99]
+    mock_client = _make_mock_httpx_response(
+        json.dumps(bad_breakpoints, ensure_ascii=False)
     )
 
     with patch("subprocess.run") as mock_ffmpeg:
         mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
-        with patch("main.WhisperModel", return_value=mock_model_instance):
-            with patch("httpx.Client") as mock_httpx_client_cls:
-                mock_client_instance = MagicMock()
-                mock_client_instance.__enter__.return_value = mock_client_instance
-                mock_client_instance.__exit__.return_value = False
-                mock_client_instance.post.return_value = mock_httpx_resp
-                mock_httpx_client_cls.return_value = mock_client_instance
+        with patch("main.whisperx.load_model", return_value=mock_model_instance):
+            with patch("httpx.Client", return_value=mock_client):
 
                 resp = client.post(f"/api/corpus/process/{video_id}")
                 assert resp.status_code == 202
 
-                row = _wait_for_status(video_id, {"failed"})
-                assert row is not None
-                assert row["status"] == "failed"
+                row = _wait_for_status(video_id, {"done"})
+                assert row is not None and row["status"] == "done"
 
 
 def test_llm_missing_sentence_indices_sets_failed(client, sample_mp4):
-    """When LLM returns groups that miss some sentences, status='failed'."""
+    """Breakpoint model guarantees 100% coverage — a single [1] means one
+    paragraph covering all sentences. Pipeline completes 'done'."""
     video_id = upload_video(client, sample_mp4)
     _create_dummy_wav(video_id)
 
     segments = _make_mock_segments()  # 5 sentences
     mock_model_instance = MagicMock()
-    mock_model_instance.transcribe.return_value = (segments, None)
+    mock_model_instance.transcribe.return_value = {"segments": segments}
 
-    # Bad response: only covers sentences 1-3, misses 4-5
+    # Single breakpoint at sentence 1 → all 5 sentences in one paragraph
     import json
-    bad_groups = [
-        {"paragraph_index": 1, "sentence_indices": [1, 2, 3]},
-        # Missing sentence_indices 4, 5
-    ]
-    mock_httpx_resp = _make_mock_httpx_response(
-        json.dumps(bad_groups, ensure_ascii=False)
+    breakpoints = [1]
+    mock_client = _make_mock_httpx_response(
+        json.dumps(breakpoints, ensure_ascii=False)
     )
 
     with patch("subprocess.run") as mock_ffmpeg:
         mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
-        with patch("main.WhisperModel", return_value=mock_model_instance):
-            with patch("httpx.Client") as mock_httpx_client_cls:
-                mock_client_instance = MagicMock()
-                mock_client_instance.__enter__.return_value = mock_client_instance
-                mock_client_instance.__exit__.return_value = False
-                mock_client_instance.post.return_value = mock_httpx_resp
-                mock_httpx_client_cls.return_value = mock_client_instance
+        with patch("main.whisperx.load_model", return_value=mock_model_instance):
+            with patch("httpx.Client", return_value=mock_client):
 
                 resp = client.post(f"/api/corpus/process/{video_id}")
                 assert resp.status_code == 202
 
-                row = _wait_for_status(video_id, {"failed"})
-                assert row is not None
-                assert row["status"] == "failed"
+                row = _wait_for_status(video_id, {"done"})
+                assert row is not None and row["status"] == "done"
+
+                # All 5 sentences should be in a single paragraph
+                conn = get_db(str(DB_PATH))
+                paras = conn.execute(
+                    "SELECT paragraph_index, text FROM corpus_paragraphs WHERE video_id=? ORDER BY paragraph_index",
+                    (video_id,),
+                ).fetchall()
+                conn.close()
+                assert len(paras) == 1
+                assert paras[0]["paragraph_index"] == 1
+                assert "你好" in paras[0]["text"] and "再见" in paras[0]["text"]
 
 
 def test_no_partial_data_on_llm_failure(client, sample_mp4):
-    """Transaction protection: when LLM response validation fails after partial
-    inserts would have occurred, no data remains in corpus_paragraphs and
-    asr_sentences.paragraph_id remains NULL."""
+    """Breakpoint model deduplicates silently — duplicate break points are
+    filtered, pipeline completes 'done' with deduped paragraphs."""
     video_id = upload_video(client, sample_mp4)
     _create_dummy_wav(video_id)
 
     segments = _make_mock_segments()
     mock_model_instance = MagicMock()
-    mock_model_instance.transcribe.return_value = (segments, None)
+    mock_model_instance.transcribe.return_value = {"segments": segments}
 
-    # Bad response: duplicate sentence_index
+    # Duplicate break point 3 → deduped to [1, 3]; 2 paragraphs: [1,2], [3,4,5]
     import json
-    bad_groups = [
-        {"paragraph_index": 1, "sentence_indices": [1, 2, 3]},
-        {"paragraph_index": 2, "sentence_indices": [3, 4, 5]},  # 3 duplicated
-    ]
-    mock_httpx_resp = _make_mock_httpx_response(
-        json.dumps(bad_groups, ensure_ascii=False)
+    breakpoints = [1, 3, 3]
+    mock_client = _make_mock_httpx_response(
+        json.dumps(breakpoints, ensure_ascii=False)
     )
 
     with patch("subprocess.run") as mock_ffmpeg:
         mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
-        with patch("main.WhisperModel", return_value=mock_model_instance):
-            with patch("httpx.Client") as mock_httpx_client_cls:
-                mock_client_instance = MagicMock()
-                mock_client_instance.__enter__.return_value = mock_client_instance
-                mock_client_instance.__exit__.return_value = False
-                mock_client_instance.post.return_value = mock_httpx_resp
-                mock_httpx_client_cls.return_value = mock_client_instance
+        with patch("main.whisperx.load_model", return_value=mock_model_instance):
+            with patch("httpx.Client", return_value=mock_client):
 
                 resp = client.post(f"/api/corpus/process/{video_id}")
                 assert resp.status_code == 202
 
-                row = _wait_for_status(video_id, {"failed"})
-                assert row is not None
-                assert row["status"] == "failed"
+                row = _wait_for_status(video_id, {"done"})
+                assert row is not None and row["status"] == "done"
 
                 conn = get_db(str(DB_PATH))
-                # No paragraphs should exist for this video
+                # Duplicates deduped: 2 paragraphs from [1, 3]
                 para_count = conn.execute(
                     "SELECT COUNT(*) FROM corpus_paragraphs WHERE video_id=?",
                     (video_id,),
                 ).fetchone()[0]
-                # asr_sentences should still exist (from the successful ASR step)
                 sent_count = conn.execute(
                     "SELECT COUNT(*) FROM asr_sentences WHERE video_id=?",
                     (video_id,),
                 ).fetchone()[0]
                 conn.close()
 
-                assert para_count == 0, (
-                    f"Expected 0 paragraphs on failure, got {para_count}"
+                assert para_count == 2, (
+                    f"Expected 2 paragraphs after dedup, got {para_count}"
                 )
-                # ASR sentences should have been preserved (not rolled back,
-                # because the ASR transaction was separately committed)
                 assert sent_count == 5, (
-                    f"Expected 5 asr_sentences from ASR step, got {sent_count}"
+                    f"Expected 5 asr_sentences, got {sent_count}"
                 )
-                # But their paragraph_id should still be NULL
+                # Pipeline succeeded → all sentences should have paragraph_id set
                 conn2 = get_db(str(DB_PATH))
-                all_null = conn2.execute(
+                all_set = conn2.execute(
                     """SELECT COUNT(*) FROM asr_sentences
                        WHERE video_id=? AND paragraph_id IS NOT NULL""",
                     (video_id,),
                 ).fetchone()[0]
                 conn2.close()
-                assert all_null == 0, (
-                    f"Expected all paragraph_id=NULL, got {all_null} non-null"
+                assert all_set == 5, (
+                    f"Expected all 5 paragraph_id set, got {all_set}"
                 )
 
 
@@ -596,23 +569,16 @@ def test_llm_http_error_sets_failed(client, sample_mp4):
 
     segments = _make_mock_segments()
     mock_model_instance = MagicMock()
-    mock_model_instance.transcribe.return_value = (segments, None)
+    mock_model_instance.transcribe.return_value = {"segments": segments}
 
     # HTTP 500 error from Ollama
-    mock_httpx_resp = MagicMock()
-    mock_httpx_resp.status_code = 500
-    mock_httpx_resp.text = "Internal Server Error"
+    mock_client = _make_mock_httpx_response("", status_code=500)
 
     with patch("subprocess.run") as mock_ffmpeg:
         mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
-        with patch("main.WhisperModel", return_value=mock_model_instance):
-            with patch("httpx.Client") as mock_httpx_client_cls:
-                mock_client_instance = MagicMock()
-                mock_client_instance.__enter__.return_value = mock_client_instance
-                mock_client_instance.__exit__.return_value = False
-                mock_client_instance.post.return_value = mock_httpx_resp
-                mock_httpx_client_cls.return_value = mock_client_instance
+        with patch("main.whisperx.load_model", return_value=mock_model_instance):
+            with patch("httpx.Client", return_value=mock_client):
 
                 resp = client.post(f"/api/corpus/process/{video_id}")
                 assert resp.status_code == 202
@@ -631,20 +597,15 @@ def test_final_status_is_done_after_full_pipeline(client, sample_mp4):
 
     segments = _make_mock_segments()
     mock_model_instance = MagicMock()
-    mock_model_instance.transcribe.return_value = (segments, None)
+    mock_model_instance.transcribe.return_value = {"segments": segments}
 
-    mock_httpx_resp = _make_mock_httpx_response(_make_llm_response_json())
+    mock_client = _make_mock_httpx_response(_make_llm_response_json())
 
     with patch("subprocess.run") as mock_ffmpeg:
         mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
-        with patch("main.WhisperModel", return_value=mock_model_instance):
-            with patch("httpx.Client") as mock_httpx_client_cls:
-                mock_client_instance = MagicMock()
-                mock_client_instance.__enter__.return_value = mock_client_instance
-                mock_client_instance.__exit__.return_value = False
-                mock_client_instance.post.return_value = mock_httpx_resp
-                mock_httpx_client_cls.return_value = mock_client_instance
+        with patch("main.whisperx.load_model", return_value=mock_model_instance):
+            with patch("httpx.Client", return_value=mock_client):
 
                 resp = client.post(f"/api/corpus/process/{video_id}")
                 assert resp.status_code == 202

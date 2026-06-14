@@ -27,7 +27,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from database import get_db, init_db
 
-DB_PATH = PROJECT_ROOT / "corpus.db"
+DB_PATH = PROJECT_ROOT / "../00-data/corpus_test.db"
 
 
 # ---------------------------------------------------------------------------

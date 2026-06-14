@@ -179,6 +179,7 @@ aside h2 {
   <button onclick="loadDefault()" data-i18n="load_default">📌 加载默认路径</button>
   <button onclick="refreshDB()" data-i18n-placeholder="title_refresh" id="refresh-btn" style="display:none;" data-i18n="refresh_db">🔄 刷新数据库</button>
   <span class="path" id="status-msg"></span>
+  <span class="path" id="db-abs-path" style="display:none; margin-left:8px; color:#64748b;"></span>
 </div>
 
 <main>
@@ -457,8 +458,8 @@ const CONFIG_DEFAULTS = [
   ['llm_endpoint',      'http://localhost:11434'],
   ['llm_model',         'qwen2.5:14b-instruct'],
   ['llm_temperature',   '0.0'],
-  ['llm_prompt',        'Group the ASR sentences below into paragraphs by topic coherence.\nConsecutive sentences on the same topic -> merge.\nTopic shift -> split.\n\nOutput ONLY a JSON array. No other text.\nFormat: [{"paragraph_index":1,"sentence_indices":[1,2]},...]\n\nASR sentences:'],
-  ['video_storage_path', './videos/'],
+  ['llm_prompt',        'Below is a spoken transcript split into ASR sentences.  Your ONLY\ntask is to merge consecutive sentences that belong to the SAME\nMinimal Idea Unit (MIU).\n\nAn MIU is the smallest stretch of speech that expresses one complete,\nself-contained thought.  Key signals that two consecutive sentences\nbelong to the SAME MIU (do NOT split between them):\n- Sentence A is a fragment or false start completed by sentence B.\n  Example: \"So back in the days\\u2026\" + \"each vendor had their own\\u2026\"\n- Sentence A introduces a concept, B defines or elaborates it.\n  Example: \"That\'s the presentation layer.\" + \"It makes sure both\n  sides can read each other\'s data.\"\n- Sentence A asks a question, B answers it.\n- Sentence A ends with a conjunction or hesitation (and, but, so, um)\n  and B continues the same thought.\n\nStart a NEW MIU when the speaker clearly moves to a different point.\n\nList the sentence_index where each new MIU BEGINS.\nAlways include 1 as the first MIU.\n\nOutput ONLY a JSON array of integers. No other text.\nExample: [1, 4, 7, 12, 18] means 5 MIUs start at sentences 1,4,7,12,18.\n\nASR sentences:'],
+  ['video_storage_path', '../00-data/uploadvideo/'],
 ];
 
 // ═══ Render schema sidebar ═══
@@ -563,8 +564,8 @@ async function loadDefault() {
   try {
     // Try both locations: same dir first, then data/ subdir
     let path = 'corpus.db';
-    let resp = await fetch(path);
-    if (!resp.ok) { path = 'data/corpus.db'; resp = await fetch(path); }
+    let resp = await fetch(path + '?t=' + Date.now());
+    if (!resp.ok) { path = 'data/corpus.db'; resp = await fetch(path + '?t=' + Date.now()); }
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const buf = await resp.arrayBuffer();
     const SQL = await SQLPromise;
@@ -576,6 +577,15 @@ async function loadDefault() {
     document.getElementById('refresh-btn').style.display = 'inline-block';
     document.getElementById('content-body').innerHTML = '<div class="empty"><div class="icon">📋</div><div>' + t('click_table') + '</div></div>';
     renderRowCounts();
+    // Fetch the absolute filesystem path from the server
+    try {
+      const pathResp = await fetch('/api/corpus/db-path');
+      if (pathResp.ok) {
+        const pathInfo = await pathResp.json();
+        const absEl = document.getElementById('db-abs-path');
+        if (absEl) { absEl.textContent = '📁 ' + pathInfo.absolute_path; absEl.style.display = ''; }
+      }
+    } catch (e) { /* non-fatal: keep relative path */ }
   } catch (e) {
     setStatus('err_default', {msg: e.message}, false);
   }

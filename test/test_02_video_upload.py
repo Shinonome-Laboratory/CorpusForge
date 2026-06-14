@@ -25,8 +25,8 @@ sys.path.insert(0, str(PROJECT_ROOT))
 # Helpers
 # ---------------------------------------------------------------------------
 
-DB_PATH = PROJECT_ROOT / "corpus.db"
-STORAGE_DIR = PROJECT_ROOT / "videos"
+DB_PATH = PROJECT_ROOT / "../00-data/corpus_test.db"
+STORAGE_DIR = PROJECT_ROOT / "../00-data/uploadvideo_test"
 
 
 @pytest.fixture(autouse=True)
@@ -188,7 +188,7 @@ def test_mp4_file_saved_to_storage_path(client, sample_mp4):
     assert stored_path.exists(), f"File not found at {stored_path}"
     assert stored_path.suffix == ".mp4"
     # Verify it's actually inside the storage dir
-    storage_abs = (PROJECT_ROOT / "videos").resolve()
+    storage_abs = (PROJECT_ROOT / "../00-data/uploadvideo_test").resolve()
     assert stored_path.resolve().parent == storage_abs, (
         f"File {stored_path} not in storage dir {storage_abs}"
     )

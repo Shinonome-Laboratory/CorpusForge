@@ -265,13 +265,9 @@ def test_config_api_returns_expected_keys(client):
     resp = client.get("/api/corpus/config")
     assert resp.status_code == 200
     data = resp.json()
-    expected_keys = {
-        "asr_model_size", "asr_device", "asr_language",
-        "llm_endpoint", "llm_model", "llm_temperature", "llm_prompt",
-        "video_storage_path",
-    }
-    assert set(data.keys()) == expected_keys, (
-        f"Expected keys {expected_keys}, got {set(data.keys())}"
+    from main import VALID_CONFIG_KEYS
+    assert set(data.keys()) == VALID_CONFIG_KEYS, (
+        f"Expected keys {VALID_CONFIG_KEYS}, got {set(data.keys())}"
     )
 
 

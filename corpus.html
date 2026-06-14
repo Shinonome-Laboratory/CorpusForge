@@ -275,81 +275,130 @@
 <!-- ═══════════════════════════════════════════════ -->
 <div id="page-workbench" class="flex-1 flex flex-col overflow-hidden">
 
-  <!-- Main: Sidebar + Dual Pane -->
+  <!-- Main: 4-column layout -->
   <div class="flex flex-1 overflow-hidden">
 
-    <!-- Left Sidebar: Settings + Video List (260px) -->
-    <aside class="w-[260px] bg-white border-r border-gray-100 shrink-0 flex flex-col overflow-hidden">
-
-      <!-- ── Settings Cards (collapsible) ── -->
-      <div class="border-b border-gray-100 shrink-0">
-        <div class="flex items-center px-3 py-2 cursor-pointer hover:bg-surface-50 transition-colors" id="sidebar-settings-toggle">
-          <span class="w-1.5 h-1.5 rounded-full bg-accent-500 mr-2"></span>
-          <span class="text-[10px] font-semibold text-surface-500 uppercase tracking-wider flex-1" data-i18n="settings_title">模型设置</span>
-          <span class="text-surface-400 text-[9px]" id="sidebar-settings-icon" data-i18n="settings_collapse">收起 ▲</span>
-        </div>
+    <!-- Col 1: Settings (220px) -->
+    <aside class="w-[220px] bg-white border-r border-gray-100 shrink-0 flex flex-col overflow-hidden">
+      <div class="flex items-center px-3 py-2 border-b border-gray-100 bg-surface-50/50 shrink-0 cursor-pointer hover:bg-surface-100 transition-colors" id="sidebar-settings-toggle">
+        <span class="w-1.5 h-1.5 rounded-full bg-accent-500 mr-2"></span>
+        <span class="text-[10px] font-semibold text-surface-500 uppercase tracking-wider flex-1" data-i18n="settings_title">模型设置</span>
+        <span class="text-surface-400 text-[9px]" id="sidebar-settings-icon" data-i18n="settings_collapse">收起 ▲</span>
+      </div>
+      <div class="flex-1 overflow-y-auto px-2 py-2 space-y-2">
         <div class="px-2.5 pb-2.5 space-y-2" id="sidebar-settings-body">
-          <!-- Whisper -->
-          <div class="bg-purple-50/50 rounded-lg p-2 border border-purple-100">
-            <div class="text-[9px] font-semibold text-purple-600 mb-1.5 uppercase tracking-wide flex items-center gap-1.5">
-              <span class="w-1 h-1 rounded-full bg-purple-500"></span>Whisper
+          <!-- ASR Engine -->
+          <div class="bg-purple-50/50 rounded-md p-1.5 border border-purple-100">
+            <div class="text-[9px] font-semibold text-purple-600 mb-0.5 uppercase tracking-wide flex items-center gap-1.5">
+              <span class="w-1 h-1 rounded-full bg-purple-500"></span><span data-i18n="settings_asr_engine">ASR 引擎</span>
             </div>
-            <label class="block text-[9px] text-surface-400 mb-0.5 ml-0.5" data-i18n="settings_model">模型</label>
-            <select id="whisper-model" data-config-key="asr_model_size" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white mb-1.5" onchange="autoSaveConfig(this)">
+            <label class="block text-[9px] text-surface-400 mb-0 ml-0.5" data-i18n="settings_engine">引擎</label>
+            <select id="whisper-engine" data-config-key="asr_engine" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white mb-1" onchange="autoSaveConfig(this);toggleWhisperXOptions()">
+              <option value="whisperx">WhisperX</option><option value="whisper">Whisper (faster)</option>
+            </select>
+            <label class="block text-[9px] text-surface-400 mb-0 ml-0.5" data-i18n="settings_model">模型</label>
+            <select id="whisper-model" data-config-key="asr_model_size" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white mb-1" onchange="autoSaveConfig(this)">
               <option value="tiny">tiny</option><option value="base">base</option><option value="small">small</option><option value="medium">medium</option><option value="large-v3">large-v3</option>
             </select>
-            <label class="block text-[9px] text-surface-400 mb-0.5 ml-0.5" data-i18n="settings_device">设备</label>
-            <select id="whisper-device" data-config-key="asr_device" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white mb-1.5" onchange="autoSaveConfig(this)">
+            <label class="block text-[9px] text-surface-400 mb-0 ml-0.5" data-i18n="settings_device">设备</label>
+            <select id="whisper-device" data-config-key="asr_device" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white mb-1" onchange="autoSaveConfig(this)">
               <option value="auto">auto</option><option value="cuda">cuda</option><option value="cpu">cpu</option>
             </select>
-            <label class="block text-[9px] text-surface-400 mb-0.5 ml-0.5" data-i18n="settings_language">语言</label>
+            <label class="block text-[9px] text-surface-400 mb-0 ml-0.5" data-i18n="settings_language">语言</label>
             <select id="whisper-language" data-config-key="asr_language" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white" onchange="autoSaveConfig(this)">
               <option value="auto">auto</option><option value="zh">zh</option><option value="en">en</option><option value="ja">ja</option>
             </select>
+            <div id="whisper-only">
+              <label class="block text-[9px] text-surface-400 mb-0.5 ml-0.5 mt-1.5" data-i18n="settings_beam_size">beam_size</label>
+              <select id="whisper-beam-size" data-config-key="asr_beam_size" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white mb-1" onchange="autoSaveConfig(this)">
+                <option value="1">1 (fast)</option><option value="3">3</option><option value="5">5 (default)</option><option value="10">10 (accurate)</option>
+              </select>
+              <label class="block text-[9px] text-surface-400 mb-0 ml-0.5" data-i18n="settings_num_workers">num_workers</label>
+              <input type="number" id="whisper-num-workers" data-config-key="asr_num_workers" min="1" max="8" value="1" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white mb-1" onchange="autoSaveConfig(this)">
+              <label class="flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" id="whisper-vad-filter" data-config-key="asr_vad_filter" onchange="autoSaveConfigCheckbox(this)" class="w-3 h-3 accent-purple-500">
+                <span class="text-[9px] text-surface-500" data-i18n="settings_vad_filter">VAD 过滤 (跳过静音)</span>
+              </label>
+            </div>
+            <div id="whisperx-only">
+              <div id="whisperx-align-only">
+                <label class="block text-[9px] text-surface-400 mb-0.5 ml-0.5 mt-1.5" data-i18n="settings_vad_silence">VAD 沉默阈值</label>
+                <div class="flex items-center gap-1.5 mb-1.5">
+                  <input type="range" id="whisper-vad-silence" data-config-key="asr_vad_silence" min="0.1" max="2.0" step="0.1" value="0.5" class="flex-1 h-1 accent-purple-500" oninput="autoSaveConfigSlider(this)">
+                  <span class="text-[10px] text-surface-500 font-mono w-7 text-right" id="vad-silence-display">0.5s</span>
+                </div>
+              </div>
+              <label class="block text-[9px] text-surface-400 mb-0 ml-0.5" data-i18n="settings_batch_size">batch_size</label>
+              <input type="number" id="whisper-batch-size" data-config-key="asr_batch_size" min="1" max="128" value="32" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white" onchange="autoSaveConfig(this)">
+              <label class="flex items-center gap-1.5 mt-1.5 cursor-pointer">
+                <input type="checkbox" id="whisper-word-align" data-config-key="asr_word_align" onchange="autoSaveConfigCheckbox(this);toggleAlignOptions()" class="w-3 h-3 accent-purple-500">
+                <span class="text-[9px] text-surface-500" data-i18n="settings_word_align">词对齐 (慢但更准)</span>
+              </label>
+            </div>
           </div>
 
           <!-- LLM -->
-          <div class="bg-green-50/50 rounded-lg p-2 border border-green-100">
-            <div class="text-[9px] font-semibold text-green-600 mb-1.5 uppercase tracking-wide flex items-center gap-1.5">
+          <div class="bg-green-50/50 rounded-md p-1.5 border border-green-100">
+            <div class="text-[9px] font-semibold text-green-600 mb-0.5 uppercase tracking-wide flex items-center gap-1.5">
               <span class="w-1 h-1 rounded-full bg-green-500"></span>LLM
             </div>
-            <label class="block text-[9px] text-surface-400 mb-0.5 ml-0.5" data-i18n="settings_model_name">模型名</label>
+            <label class="block text-[9px] text-surface-400 mb-0 ml-0.5" data-i18n="settings_merge_mode">合并模式</label>
+            <select id="llm-merge-mode" data-config-key="llm_merge_mode" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white mb-1" onchange="autoSaveConfig(this)">
+              <option value="llm">LLM</option><option value="embedding">Embedding</option><option value="hybrid">LLM + Embedding</option>
+            </select>
+            <label class="block text-[9px] text-surface-400 mb-0 ml-0.5" data-i18n="settings_model_name">模型名</label>
             <div class="flex items-center gap-1 mb-1.5">
-              <select id="llm-model" data-config-key="llm_model" class="flex-1 border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white font-mono" onchange="autoSaveConfig(this)">
+              <select id="llm-model" data-config-key="llm_model" class="flex-1 border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white font-mono max-w-[140px]" onchange="autoSaveConfig(this)">
                 <option value="qwen2.5:14b-instruct">qwen2.5:14b</option>
               </select>
               <button class="text-[9px] px-1.5 py-0.5 text-surface-400 hover:text-surface-600 hover:bg-gray-100 rounded transition-colors shrink-0" data-i18n-placeholder="settings_refresh_models" title="刷新模型列表" onclick="refreshOllamaModels(); return false;">↻</button>
             </div>
-            <label class="block text-[9px] text-surface-400 mb-0.5 ml-0.5" data-i18n="settings_endpoint">端点</label>
+            <label class="block text-[9px] text-surface-400 mb-0 ml-0.5" data-i18n="settings_endpoint">端点</label>
             <input id="llm-endpoint" data-config-key="llm_endpoint" type="text" value="http://localhost:11434" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white font-mono mb-1.5" onchange="autoSaveConfig(this)">
-            <label class="block text-[9px] text-surface-400 mb-0.5 ml-0.5" data-i18n="settings_temperature">温度 (<span id="sidebar-temp-val">0.0</span>)</label>
+            <label class="block text-[9px] text-surface-400 mb-0 ml-0.5" data-i18n="settings_temperature">温度 (<span id="sidebar-temp-val">0.0</span>)</label>
             <input type="range" id="sidebar-temp-slider" data-config-key="llm_temperature" value="0" min="0" max="2" step="0.1" class="w-full accent-green-500 h-1 mb-1.5" oninput="document.getElementById('sidebar-temp-val').textContent=parseFloat(this.value).toFixed(1);autoSaveConfig(this)">
             <div class="flex items-center justify-between mb-0.5 ml-0.5">
               <span class="text-[9px] text-surface-400" data-i18n="settings_prompt">提示词</span>
               <button class="text-[9px] px-1.5 py-0.5 bg-green-500 text-white rounded hover:bg-green-600 transition-colors font-medium" onclick="editPromptSidebar()" data-i18n="settings_edit_prompt">编辑</button>
             </div>
             <div class="text-[9px] text-surface-500 bg-white border border-gray-200 rounded-md px-2 py-1.5 leading-relaxed line-clamp-3 font-mono" id="sidebar-prompt-preview">You are a classroom discourse analyst. Below is an ASR transcript...</div>
+            <label class="block text-[9px] text-surface-400 mb-0.5 ml-0.5 mt-1.5" data-i18n="settings_embedding_model">Embedding 模型</label>
+            <label class="block text-[9px] text-surface-400 mb-0 ml-0.5 mt-1.5" data-i18n="settings_embedding_strategy">切分策略</label>
+            <select id="llm-embedding-strategy" data-config-key="llm_embedding_strategy" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white mb-1" onchange="autoSaveConfig(this)">
+              <option value="stddev">标准差突降</option><option value="valley">谷底探测</option>
+            </select>
+            <select id="llm-embedding-model" data-config-key="llm_embedding_model" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white mb-1.5 truncate" onchange="autoSaveConfig(this)">
+              <option value="paraphrase-multilingual-MiniLM-L12-v2">MiniLM (118MB)</option>
+              <option value="paraphrase-multilingual-mpnet-base-v2">MPNet (1GB)</option>
+              <option value="BAAI/bge-m3">BGE-M3 (2.2GB)</option>
+              <option value="intfloat/multilingual-e5-large">E5-large (2.2GB)</option>
+            </select>
+            <label class="block text-[9px] text-surface-400 mb-0 ml-0.5" data-i18n="settings_embedding_threshold">敏感度 (<span id="emb-threshold-val">0.30</span>)</label>
+            <input type="range" id="llm-embedding-threshold" data-config-key="llm_embedding_threshold" value="30" min="5" max="95" step="5" class="w-full accent-green-500 h-1 mb-1" oninput="var v=(parseInt(this.value)/100).toFixed(2);document.getElementById('emb-threshold-val').textContent=v;autoSaveConfig(this)">
           </div>
         </div>
       </div>
 
-      <!-- ── Video List ── -->
-      <div class="px-4 py-2.5 border-b border-gray-100 text-[11px] font-semibold text-surface-400 uppercase tracking-wider flex items-center justify-between">
-        <span data-i18n="video_list_title">视频列表</span> <span class="text-surface-300 text-[10px] font-normal" id="workbench-video-count">0</span>
+    </aside>
+
+    <!-- Col 2: Video List (200px) -->
+    <aside class="w-[200px] bg-white border-r border-gray-100 shrink-0 flex flex-col overflow-hidden">
+      <div class="px-3 py-2.5 border-b border-gray-100 text-[10px] font-semibold text-surface-500 uppercase tracking-wider flex items-center justify-between shrink-0">
+        <span data-i18n="video_list_title">视频列表</span> <span class="text-surface-300 text-[9px] font-normal" id="workbench-video-count">0</span>
       </div>
       <div class="flex-1 overflow-y-auto py-1" id="video-list">
         <!-- Dynamically populated by JS -->
       </div>
-      <div class="p-2.5 border-t border-gray-100">
+      <div class="p-2 border-t border-gray-100 shrink-0">
         <input type="file" id="video-upload-input" accept=".mp4" class="hidden" />
-        <button id="video-upload-btn" class="w-full py-2 text-xs font-medium border-2 border-dashed border-gray-200 rounded-lg text-surface-400 hover:border-accent-300 hover:text-accent-500 transition-all hover:bg-accent-50/50">
+        <button id="video-upload-btn" class="w-full py-1.5 text-xs font-medium border-2 border-dashed border-gray-200 rounded-lg text-surface-400 hover:border-accent-300 hover:text-accent-500 transition-all hover:bg-accent-50/50">
           <span data-i18n="upload_btn">+ 上传视频</span>
         </button>
       </div>
     </aside>
 
-    <!-- Center: Dual Pane -->
-    <div class="flex-1 flex overflow-hidden bg-surface-50" id="dual-pane">
+    <!-- Col 3+4: Dual Pane -->
+    <div class="flex-1 flex overflow-hidden bg-surface-50">
 
       <!-- Left Pane: ASR (top) + Video (bottom) -->
       <div class="flex flex-col bg-white overflow-hidden" style="width:40%;" id="left-pane">
@@ -421,12 +470,29 @@
   </div>
 
   <!-- Hidden prompt storage -->
-  <textarea id="llm-prompt" style="display:none;">Group the ASR sentences below into paragraphs by topic coherence.
-Consecutive sentences on the same topic -> merge.
-Topic shift -> split.
+  <textarea id="llm-prompt" style="display:none;">Below is a spoken transcript split into ASR sentences.  For EACH
+sentence, decide whether it can stand ALONE as a complete Minimal
+Idea Unit (MIU) — a self-contained thought.
 
-Output ONLY a JSON array. No other text.
-Format: [{"paragraph_index":1,"sentence_indices":[1,2]},...]
+A sentence CAN stand alone when it has a clear subject + predicate
+and expresses a whole point without needing another sentence to
+finish it.  Most sentences in a lecture meet this bar.
+
+A sentence CANNOT stand alone when it is:
+- A fragment cut mid-clause ("So back in the days," → needs "each
+  vendor had their own protocols" to be complete).
+- A question whose answer is the next sentence.
+- Ending mid-thought with "and", "but", "so", "because" — the
+  next sentence is the rest of the SAME clause.
+
+RULES for building the output list:
+- Sentence 1 always starts the first MIU.
+- For each subsequent sentence N:
+    If N can stand ALONE → N starts a NEW MIU.
+    If N CANNOT stand alone → N belongs to the SAME MIU as N-1.
+
+Output the sentence_index of every sentence that starts a new MIU.
+Output ONLY a JSON array of integers. No other text.
 
 ASR sentences:</textarea>
 
@@ -579,11 +645,23 @@ const I18N = {
     settings_model: "模型",
     settings_device: "设备",
     settings_language: "语言",
+    settings_asr_engine: "ASR 引擎",
+    settings_engine: "引擎",
+    settings_vad_silence: "VAD 沉默阈值",
+    settings_batch_size: "batch_size",
+    settings_word_align: "词对齐 (慢但更准)",
+    settings_beam_size: "beam_size",
+    settings_num_workers: "num_workers",
+    settings_vad_filter: "VAD 过滤 (跳过静音)",
     settings_model_name: "模型名",
     settings_endpoint: "端点",
     settings_temperature: "温度",
     settings_prompt: "提示词",
     settings_edit_prompt: "编辑",
+    settings_semantic_refine: "语义精修 (embedding) 可选",
+    settings_merge_mode: "合并模式",
+    settings_embedding_model: "Embedding 模型",
+    settings_embedding_threshold: "切分阈值",
     settings_refresh_models: "刷新模型列表",
     // video list
     video_list_title: "视频列表",
@@ -633,6 +711,8 @@ const I18N = {
     stage_ffmpeg: "FFmpeg 提取音频",
     stage_whisper_load: "Whisper 加载模型",
     stage_whisper_asr: "Whisper 语音识别",
+    stage_wx_load: "WhisperX 加载模型",
+    stage_wx_asr: "WhisperX 语音识别",
     stage_llm_prepare: "LLM 准备调用",
     stage_llm_merge: "LLM 段落语义聚合",
     stage_done: "处理完成",
@@ -650,6 +730,8 @@ const I18N = {
     toast_process_start: "开始转录",
     toast_process_fail: "⚠ 启动失败",
     toast_reset_ok: "已重置，可重新处理",
+    toast_remerge_ok: "✓ 段落重合并已启动",
+    remerging: "重合并中…",
     toast_reset_fail: "⚠ 重置失败",
     toast_stop_ok: "任务已停止",
     toast_stop_fail: "⚠ 停止失败",
@@ -695,11 +777,20 @@ const I18N = {
     settings_model: "Model",
     settings_device: "Device",
     settings_language: "Language",
+    settings_asr_engine: "ASR Engine",
+    settings_engine: "Engine",
+    settings_vad_silence: "VAD silence threshold",
+    settings_batch_size: "batch_size",
+    settings_word_align: "Word align (slow, accurate)",
+    settings_beam_size: "beam_size",
+    settings_num_workers: "num_workers",
+    settings_vad_filter: "VAD filter (skip silence)",
     settings_model_name: "Model Name",
     settings_endpoint: "Endpoint",
     settings_temperature: "Temperature",
     settings_prompt: "Prompt",
     settings_edit_prompt: "Edit",
+    settings_semantic_refine: "Semantic refine (embedding) optional",
     settings_refresh_models: "Refresh model list",
     video_list_title: "Videos",
     upload_btn: "+ Upload Video",
@@ -745,6 +836,8 @@ const I18N = {
     stage_ffmpeg: "FFmpeg audio extraction",
     stage_whisper_load: "Whisper loading model",
     stage_whisper_asr: "Whisper ASR",
+    stage_wx_load: "WhisperX loading model",
+    stage_wx_asr: "WhisperX ASR",
     stage_llm_prepare: "LLM preparing",
     stage_llm_merge: "LLM paragraph merge",
     stage_done: "Processing complete",
@@ -761,6 +854,8 @@ const I18N = {
     toast_process_start: "Processing started",
     toast_process_fail: "⚠ Start failed",
     toast_reset_ok: "Reset — ready to re-process",
+    toast_remerge_ok: "✓ Re-merge started",
+    remerging: "Re-merging…",
     toast_reset_fail: "⚠ Reset failed",
     toast_stop_ok: "Task stopped",
     toast_stop_fail: "⚠ Stop failed",
@@ -802,11 +897,20 @@ const I18N = {
     settings_model: "モデル",
     settings_device: "デバイス",
     settings_language: "言語",
+    settings_asr_engine: "ASR エンジン",
+    settings_engine: "エンジン",
+    settings_vad_silence: "VAD 無音閾値",
+    settings_batch_size: "batch_size",
+    settings_word_align: "単語アラインメント (遅い、正確)",
+    settings_beam_size: "beam_size",
+    settings_num_workers: "num_workers",
+    settings_vad_filter: "VAD フィルター (無音skip)",
     settings_model_name: "モデル名",
     settings_endpoint: "エンドポイント",
     settings_temperature: "温度",
     settings_prompt: "プロンプト",
     settings_edit_prompt: "編集",
+    settings_semantic_refine: "意味精修 (embedding) オプション",
     settings_refresh_models: "モデル一覧を更新",
     video_list_title: "動画一覧",
     upload_btn: "+ 動画アップロード",
@@ -852,6 +956,8 @@ const I18N = {
     stage_ffmpeg: "FFmpeg 音声抽出",
     stage_whisper_load: "Whisper モデル読込",
     stage_whisper_asr: "Whisper 音声認識",
+    stage_wx_load: "WhisperX モデル読込",
+    stage_wx_asr: "WhisperX 音声認識",
     stage_llm_prepare: "LLM 準備中",
     stage_llm_merge: "LLM 段落結合",
     stage_done: "処理完了",
@@ -868,6 +974,8 @@ const I18N = {
     toast_process_start: "処理を開始しました",
     toast_process_fail: "⚠ 開始失敗",
     toast_reset_ok: "リセット完了 — 再処理可能",
+    toast_remerge_ok: "✓ 再マージ開始",
+    remerging: "再マージ中…",
     toast_reset_fail: "⚠ リセット失敗",
     toast_stop_ok: "タスクを停止しました",
     toast_stop_fail: "⚠ 停止失敗",
@@ -1099,18 +1207,13 @@ function loadDraft(videoId) {
   try {
     var data = JSON.parse(raw);
     if (!data || data.length === 0) return;
-    var confirmed = confirm(t('draft_confirm'));
-    if (confirmed) {
-      data.forEach(function(para) {
-        para.sentences.forEach(function(s) {
-          var el = document.querySelector('.paragraph-card[data-para-index="' + para.paragraph_index + '"] [data-sid="' + s.id + '"]');
-          if (el && s.text) el.innerText = s.text;
-        });
+    // Auto-restore without confirm dialog
+    data.forEach(function(para) {
+      para.sentences.forEach(function(s) {
+        var el = document.querySelector('.paragraph-card[data-para-index="' + para.paragraph_index + '"] [data-sid="' + s.id + '"]');
+        if (el && s.text) el.innerText = s.text;
       });
-      showToast(t('draft_restored'));
-    } else {
-      localStorage.removeItem(draftKey(videoId));
-    }
+    });
   } catch(e) {
     localStorage.removeItem(draftKey(videoId));
   }
@@ -1203,10 +1306,13 @@ async function loadWorkbenchVideos() {
     const selItem = listEl.querySelector(`.video-item[data-video="${workbenchSelectedVideoId}"]`);
     if (selItem) {
       selItem.classList.add('active');
-      // Also restore sentences and video for the selected video
-      loadWorkbenchSentences(workbenchSelectedVideoId);
-      loadWorkbenchParagraphs(workbenchSelectedVideoId);
-      setWorkbenchVideoSrc(workbenchSelectedVideoId);
+      const selVideo = workbenchVideoList.find(function(v) { return v.id === workbenchSelectedVideoId; });
+      // Only auto-load content if the video has data (not pending or freshly reset)
+      if (selVideo && selVideo.status !== 'pending') {
+        loadWorkbenchSentences(workbenchSelectedVideoId);
+        loadWorkbenchParagraphs(workbenchSelectedVideoId);
+        setWorkbenchVideoSrc(workbenchSelectedVideoId);
+      }
     }
   }
 }
@@ -1300,13 +1406,31 @@ function renderWorkbenchVideoItem(video) {
             else { r.json().then(function(d) { showToast('⚠ ' + (d.detail || t('toast_process_fail'))); }); }
           })
           .catch(function() { showToast(t('toast_process_fail')); });
-      } else if (action === 'restart' || action === 'rerun') {
+      } else if (action === 'rerun') {
+        // Re-merge only: clear paragraphs, keep ASR sentences, auto-start
+        fetch('/api/corpus/remerge/' + video.id, { method: 'POST' })
+          .then(function(r) {
+            if (r.ok) {
+              showToast(t('toast_remerge_ok'));
+              if (workbenchSelectedVideoId === video.id) {
+                workbenchDetailCache = { videoId: null, data: null };
+                clearDraft(video.id);
+                document.getElementById('paragraph-list').innerHTML = '<div class="text-center text-[11px] text-surface-400 py-12">' + t('remerging') + '</div>';
+              }
+              loadWorkbenchVideos();
+            }
+            else { r.json().then(function(d) { showToast('⚠ ' + (d.detail || t('toast_reset_fail'))); }); }
+          })
+          .catch(function() { showToast(t('toast_reset_fail')); loadWorkbenchVideos(); });
+      } else if (action === 'restart') {
+        // Full re-process: clear everything, start from scratch
         fetch('/api/corpus/reprocess/' + video.id, { method: 'POST' })
           .then(function(r) {
             if (r.ok) {
               showToast(t('toast_reset_ok'));
               if (workbenchSelectedVideoId === video.id) {
                 workbenchDetailCache = { videoId: null, data: null };
+                clearDraft(video.id);
                 var sl = document.getElementById('sentence-list');
                 var hd = sl.querySelector('.sticky');
                 sl.innerHTML = '';
@@ -1522,6 +1646,19 @@ function renderParagraphCard(p) {
 
       entry.appendChild(handle);
       entry.appendChild(text);
+
+      // Show gap similarity to next sentence (embedding mode only)
+      if (s.gap_similarity != null) {
+        var sim = document.createElement('span');
+        sim.className = 'text-[9px] font-mono shrink-0 ml-1 px-1 rounded';
+        var val = s.gap_similarity;
+        sim.textContent = val.toFixed(2);
+        if (val < 0.5) sim.className += ' bg-red-100 text-red-600';
+        else if (val < 0.7) sim.className += ' bg-yellow-100 text-yellow-700';
+        else sim.className += ' bg-green-100 text-green-600';
+        sim.title = '余弦相似度 (与下一句)';
+        entry.appendChild(sim);
+      }
 
       // dragstart: store source paragraph_index and sentence data
       entry.addEventListener('dragstart', function(e) {
@@ -2281,12 +2418,29 @@ async function loadConfig() {
     if (!resp.ok) throw new Error('Config API unavailable');
     const cfg = await resp.json();
 
-    // Populate Whisper controls
+    // Populate WhisperX controls
+    setSelectValue('whisper-engine', cfg.asr_engine || 'whisperx');
+    _asrEngine = cfg.asr_engine || 'whisperx';
     setSelectValue('whisper-model', cfg.asr_model_size);
     setSelectValue('whisper-device', cfg.asr_device);
     setSelectValue('whisper-language', cfg.asr_language);
+    setSliderValue('whisper-vad-silence', cfg.asr_vad_silence || '0.5', 's');
+    setInputValue('whisper-batch-size', cfg.asr_batch_size || '32');
+    setCheckboxValue('whisper-word-align', cfg.asr_word_align || 'false');
+    setSelectValue('whisper-beam-size', cfg.asr_beam_size || '5');
+    setInputValue('whisper-num-workers', cfg.asr_num_workers || '1');
+    setCheckboxValue('whisper-vad-filter', cfg.asr_vad_filter || 'false');
+    toggleWhisperXOptions();
 
     // Populate LLM controls
+    setCheckboxValue('llm-semantic-refine', cfg.llm_semantic_refine);
+    setSelectValue('llm-merge-mode', cfg.llm_merge_mode || 'llm');
+    setSelectValue('llm-embedding-model', cfg.llm_embedding_model || 'paraphrase-multilingual-MiniLM-L12-v2');
+    setSelectValue('llm-embedding-strategy', cfg.llm_embedding_strategy || 'stddev');
+    var embThresh = cfg.llm_embedding_threshold || '30';
+    setInputValue('llm-embedding-threshold', embThresh);
+    var embDisp = document.getElementById('emb-threshold-val');
+    if (embDisp) embDisp.textContent = (parseInt(embThresh) / 100).toFixed(2);
     const modelEl = document.getElementById('llm-model');
     if (modelEl && cfg.llm_model) {
       modelEl.value = cfg.llm_model;
@@ -2346,6 +2500,26 @@ function setSelectValue(id, value) {
   }
 }
 
+function setSliderValue(id, value, suffix) {
+  const el = document.getElementById(id);
+  if (!el || !value) return;
+  el.value = value;
+  const display = el.parentElement.querySelector('span');
+  if (display) display.textContent = parseFloat(value).toFixed(1) + (suffix || '');
+}
+
+function setInputValue(id, value) {
+  const el = document.getElementById(id);
+  if (!el || !value) return;
+  el.value = value;
+}
+
+function setCheckboxValue(id, value) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.checked = value === 'true' || value === '1' || value === true;
+}
+
 // ═══ SETTINGS: Auto-save on control change ════════
 async function autoSaveConfig(el) {
   const key = el.getAttribute('data-config-key');
@@ -2362,6 +2536,42 @@ async function autoSaveConfig(el) {
     console.log(t('autosave_fail'));
     localStorage.setItem('cfg_' + key, value);
   }
+}
+
+function autoSaveConfigSlider(el) {
+  // Update the display span next to the slider
+  const display = el.parentElement.querySelector('span');
+  if (display) display.textContent = parseFloat(el.value).toFixed(1) + 's';
+  autoSaveConfig(el);
+}
+
+function autoSaveConfigCheckbox(el) {
+  const key = el.getAttribute('data-config-key');
+  if (!key) return;
+  const value = el.checked ? 'true' : 'false';
+  fetch('/api/corpus/config', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ [key]: value })
+  }).catch(function() {});
+}
+
+var _asrEngine = 'whisperx';  // cached for progress bar
+
+function toggleWhisperXOptions() {
+  const engine = document.getElementById('whisper-engine');
+  _asrEngine = engine ? engine.value : 'whisperx';
+  const wxOnly = document.getElementById('whisperx-only');
+  const whOnly = document.getElementById('whisper-only');
+  if (wxOnly) wxOnly.style.display = _asrEngine === 'whisperx' ? '' : 'none';
+  if (whOnly) whOnly.style.display = _asrEngine === 'whisper' ? '' : 'none';
+  toggleAlignOptions();
+}
+
+function toggleAlignOptions() {
+  const align = document.getElementById('whisper-word-align');
+  const alOnly = document.getElementById('whisperx-align-only');
+  if (alOnly) alOnly.style.display = (align && align.checked) ? '' : 'none';
 }
 
 // ═══ SETTINGS: Refresh Ollama model list ════════════
@@ -2563,8 +2773,13 @@ if (document.readyState !== 'loading') {
   function stageLabel(pct) {
     if (pct <= 5)  return t('stage_ffmpeg');
     if (pct <= 20) return t('stage_ffmpeg');
-    if (pct <= 25) return t('stage_whisper_load');
-    if (pct <= 70) return t('stage_whisper_asr');
+    if (_asrEngine === 'whisperx') {
+      if (pct <= 30) return t('stage_wx_load');
+      if (pct <= 70) return t('stage_wx_asr');
+    } else {
+      if (pct <= 25) return t('stage_whisper_load');
+      if (pct <= 70) return t('stage_whisper_asr');
+    }
     if (pct <= 75) return t('stage_llm_prepare');
     if (pct <  100) return t('stage_llm_merge');
     return t('stage_done');
@@ -2645,20 +2860,17 @@ if (document.readyState !== 'loading') {
 
       addLogLine(payload.category, payload.message, payload.timestamp);
 
-      // Whisper done -> load raw ASR sentences into panels NOW
+      // ASR done (Whisper / WhisperX) -> reload
       if (payload.category === '[DONE]' && payload.message.indexOf('Whisper') >= 0) {
         if (workbenchSelectedVideoId) {
           workbenchDetailCache = { videoId: null, data: null };
-          loadWorkbenchSentences(workbenchSelectedVideoId);
-          loadWorkbenchParagraphs(workbenchSelectedVideoId);
         }
+        loadWorkbenchVideos();
       }
       // LLM merge done -> reload final paragraphs + video list
       if (payload.category === '[DONE]' && payload.message.indexOf('paragraph') >= 0) {
         if (workbenchSelectedVideoId) {
           workbenchDetailCache = { videoId: null, data: null };
-          loadWorkbenchSentences(workbenchSelectedVideoId);
-          loadWorkbenchParagraphs(workbenchSelectedVideoId);
         }
         loadWorkbenchVideos();
       }

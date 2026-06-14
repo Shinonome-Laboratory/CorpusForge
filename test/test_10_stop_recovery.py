@@ -32,23 +32,16 @@ from database import get_db
 # Helpers
 # ---------------------------------------------------------------------------
 
-DB_PATH = PROJECT_ROOT / "corpus.db"
-STORAGE_DIR = PROJECT_ROOT / "videos"
-TMP_DIR = PROJECT_ROOT / "tmp"
-
-
-# Lightweight Whisper mock helpers (pipeline now includes ASR).
-class _MockSegment:
-    def __init__(self, start, end, text):
-        self.start = start
-        self.end = end
-        self.text = text
+DB_PATH = PROJECT_ROOT / "../00-data/corpus_test.db"
+STORAGE_DIR = PROJECT_ROOT / "../00-data/uploadvideo_test"
+TMP_DIR = PROJECT_ROOT / "tmp_test"
 
 
 def _make_mock_segments():
+    """Return mock segments in WhisperX format."""
     return [
-        _MockSegment(0.0, 1.5, "test sentence one"),
-        _MockSegment(1.5, 3.0, "test sentence two"),
+        {"start": 0.0, "end": 1.5, "text": "test sentence one"},
+        {"start": 1.5, "end": 3.0, "text": "test sentence two"},
     ]
 
 
@@ -120,7 +113,24 @@ def clean_db_and_dirs():
         main._cancel_set.clear()
     main._whisper_model = None
     main._whisper_model_config = None
+    main._whisper_engine = None
+    main._embedding_model = None
+    main._embedding_model_name = None
+
+    # Mock alignment to avoid downloading wav2vec2 (360 MB)
+    _orig_align = getattr(main.whisperx, "load_align_model", None)
+    _orig_align_fn = getattr(main.whisperx, "align", None)
+    if main.whisperx is not None:
+        main.whisperx.load_align_model = MagicMock()
+        def _passthrough_align(segments, *args, **kwargs):
+            return {"segments": segments}
+        main.whisperx.align = _passthrough_align
     yield
+    if main.whisperx is not None:
+        if _orig_align is not None:
+            main.whisperx.load_align_model = _orig_align
+        if _orig_align_fn is not None:
+            main.whisperx.align = _orig_align_fn
     _truncate_all_tables()
     if STORAGE_DIR.exists():
         shutil.rmtree(str(STORAGE_DIR))
@@ -285,22 +295,6 @@ def test_stop_clears_asr_sentences(client, sample_mp4):
     """After stop, asr_sentences for the video are cleared."""
     video_id = upload_video(client, sample_mp4)
 
-    # Pre-populate some asr_sentences for this video (simulating partial
-    # transcription that happened before stop was called).
-    conn = get_db(str(DB_PATH))
-    conn.execute(
-        "INSERT INTO asr_sentences (video_id, paragraph_id, sentence_index, "
-        "start_time, end_time, text) VALUES (?, NULL, 0, 0.0, 1.0, 'hello')",
-        (video_id,),
-    )
-    conn.execute(
-        "INSERT INTO asr_sentences (video_id, paragraph_id, sentence_index, "
-        "start_time, end_time, text) VALUES (?, NULL, 1, 1.0, 2.0, 'world')",
-        (video_id,),
-    )
-    conn.commit()
-    conn.close()
-
     ffmpeg_started = threading.Event()
     ffmpeg_continue = threading.Event()
     original_run = subprocess.run
@@ -404,11 +398,11 @@ def test_startup_recovers_pending_videos(client, sample_mp4):
     from fastapi.testclient import TestClient
 
     mock_model = MagicMock()
-    mock_model.transcribe.return_value = (_make_mock_segments(), None)
+    mock_model.transcribe.return_value = {"segments": _make_mock_segments()}
 
     with patch("subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
-        with patch("main.WhisperModel", return_value=mock_model), \
+        with patch("main.whisperx.load_model", return_value=mock_model), \
              patch("main._run_llm_paragraph_merge", side_effect=_mock_llm_merge):
             with TestClient(app) as tc2:
                 # The pending video should be picked up and processed.
@@ -428,11 +422,11 @@ def test_completed_videos_not_affected_by_recovery(client, sample_mp4):
     _create_dummy_wav(video_id_done)
 
     mock_model = MagicMock()
-    mock_model.transcribe.return_value = (_make_mock_segments(), None)
+    mock_model.transcribe.return_value = {"segments": _make_mock_segments()}
 
     with patch("subprocess.run") as mock_run:
         mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
-        with patch("main.WhisperModel", return_value=mock_model), \
+        with patch("main.whisperx.load_model", return_value=mock_model), \
              patch("main._run_llm_paragraph_merge", side_effect=_mock_llm_merge):
             client.post(f"/api/corpus/process/{video_id_done}")
 

@@ -31,9 +31,9 @@ from database import get_db
 # Helpers
 # ---------------------------------------------------------------------------
 
-DB_PATH = PROJECT_ROOT / "corpus.db"
-STORAGE_DIR = PROJECT_ROOT / "videos"
-TMP_DIR = PROJECT_ROOT / "tmp"
+DB_PATH = PROJECT_ROOT / "../00-data/corpus_test.db"
+STORAGE_DIR = PROJECT_ROOT / "../00-data/uploadvideo_test"
+TMP_DIR = PROJECT_ROOT / "tmp_test"
 
 
 def _truncate_all_tables():
@@ -62,6 +62,19 @@ def clean_db_and_dirs():
     import main
     main._whisper_model = None
     main._whisper_model_config = None
+    main._whisper_engine = None
+    main._embedding_model = None
+    main._embedding_model_name = None
+    main.SentenceTransformer = None  # Prevent embedding model loading
+
+    # Mock alignment to avoid downloading the wav2vec2 model (360 MB)
+    _orig_align = getattr(main.whisperx, "load_align_model", None)
+    _orig_align_fn = getattr(main.whisperx, "align", None)
+    if main.whisperx is not None:
+        main.whisperx.load_align_model = MagicMock()
+        def _passthrough_align(segments, *args, **kwargs):
+            return {"segments": segments}
+        main.whisperx.align = _passthrough_align
 
     _truncate_all_tables()
     if STORAGE_DIR.exists():
@@ -69,6 +82,12 @@ def clean_db_and_dirs():
     if TMP_DIR.exists():
         shutil.rmtree(str(TMP_DIR))
     yield
+    # Restore original alignment functions
+    if main.whisperx is not None:
+        if _orig_align is not None:
+            main.whisperx.load_align_model = _orig_align
+        if _orig_align_fn is not None:
+            main.whisperx.align = _orig_align_fn
     _truncate_all_tables()
     if STORAGE_DIR.exists():
         shutil.rmtree(str(STORAGE_DIR))
@@ -145,23 +164,14 @@ def _wait_for_status(video_id, statuses, timeout=5.0):
 # Mock Whisper helpers
 # ---------------------------------------------------------------------------
 
-class MockSegment:
-    """Simulates a faster-whisper segment object with .start, .end, .text."""
-
-    def __init__(self, start, end, text):
-        self.start = start
-        self.end = end
-        self.text = text
-
-
 def _make_mock_segments():
-    """Return (segments_list, texts_list) representing typical Whisper output."""
+    """Return (segments_list, texts_list) representing typical WhisperX output."""
     segments = [
-        MockSegment(0.0, 2.5, "你好世界"),
-        MockSegment(2.5, 5.0, "这是一个测试"),
-        MockSegment(5.0, 8.0, "语音识别系统"),
+        {"start": 0.0, "end": 2.5, "text": "你好世界"},
+        {"start": 2.5, "end": 5.0, "text": "这是一个测试"},
+        {"start": 5.0, "end": 8.0, "text": "语音识别系统"},
     ]
-    texts = [s.text for s in segments]
+    texts = [s["text"] for s in segments]
     return segments, texts
 
 
@@ -197,7 +207,7 @@ def _create_dummy_wav(video_id):
 
     Returns the Path to the created file.
     """
-    tmp_dir = PROJECT_ROOT / "tmp"
+    tmp_dir = TMP_DIR
     tmp_dir.mkdir(parents=True, exist_ok=True)
     wav_path = tmp_dir / f"{video_id}.wav"
     # Minimal WAV: 44-byte header + 4 zero bytes of "data"
@@ -221,12 +231,12 @@ def test_whisper_called_after_ffmpeg_success(client, sample_mp4):
     segments, _texts = _make_mock_segments()
 
     mock_model_instance = MagicMock()
-    mock_model_instance.transcribe.return_value = (segments, None)
+    mock_model_instance.transcribe.return_value = {"segments": segments}
 
     with patch("subprocess.run") as mock_ffmpeg:
         mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
-        with patch("main.WhisperModel", return_value=mock_model_instance) as mock_whisper_cls, \
+        with patch("main.whisperx.load_model", return_value=mock_model_instance) as mock_whisper_cls, \
              patch("main._run_llm_paragraph_merge", side_effect=_mock_llm_merge):
             resp = client.post(f"/api/corpus/process/{video_id}")
             assert resp.status_code == 202
@@ -258,12 +268,12 @@ def test_asr_sentences_populated_on_success(client, sample_mp4):
     segments, texts = _make_mock_segments()
 
     mock_model_instance = MagicMock()
-    mock_model_instance.transcribe.return_value = (segments, None)
+    mock_model_instance.transcribe.return_value = {"segments": segments}
 
     with patch("subprocess.run") as mock_ffmpeg:
         mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
-        with patch("main.WhisperModel", return_value=mock_model_instance), \
+        with patch("main.whisperx.load_model", return_value=mock_model_instance), \
              patch("main._run_llm_paragraph_merge", side_effect=_mock_llm_merge):
             resp = client.post(f"/api/corpus/process/{video_id}")
             assert resp.status_code == 202
@@ -293,12 +303,12 @@ def test_sentence_index_starts_from_one(client, sample_mp4):
     segments, _texts = _make_mock_segments()
 
     mock_model_instance = MagicMock()
-    mock_model_instance.transcribe.return_value = (segments, None)
+    mock_model_instance.transcribe.return_value = {"segments": segments}
 
     with patch("subprocess.run") as mock_ffmpeg:
         mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
-        with patch("main.WhisperModel", return_value=mock_model_instance), \
+        with patch("main.whisperx.load_model", return_value=mock_model_instance), \
              patch("main._run_llm_paragraph_merge", side_effect=_mock_llm_merge):
             resp = client.post(f"/api/corpus/process/{video_id}")
             assert resp.status_code == 202
@@ -326,12 +336,12 @@ def test_start_end_time_increasing_no_overlap(client, sample_mp4):
     segments, _texts = _make_mock_segments()
 
     mock_model_instance = MagicMock()
-    mock_model_instance.transcribe.return_value = (segments, None)
+    mock_model_instance.transcribe.return_value = {"segments": segments}
 
     with patch("subprocess.run") as mock_ffmpeg:
         mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
-        with patch("main.WhisperModel", return_value=mock_model_instance), \
+        with patch("main.whisperx.load_model", return_value=mock_model_instance), \
              patch("main._run_llm_paragraph_merge", side_effect=_mock_llm_merge):
             resp = client.post(f"/api/corpus/process/{video_id}")
             assert resp.status_code == 202
@@ -372,12 +382,12 @@ def test_paragraph_id_set_after_llm_merge(client, sample_mp4):
     segments, _texts = _make_mock_segments()
 
     mock_model_instance = MagicMock()
-    mock_model_instance.transcribe.return_value = (segments, None)
+    mock_model_instance.transcribe.return_value = {"segments": segments}
 
     with patch("subprocess.run") as mock_ffmpeg:
         mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
-        with patch("main.WhisperModel", return_value=mock_model_instance), \
+        with patch("main.whisperx.load_model", return_value=mock_model_instance), \
              patch("main._run_llm_paragraph_merge", side_effect=_mock_llm_merge):
             resp = client.post(f"/api/corpus/process/{video_id}")
             assert resp.status_code == 202
@@ -411,7 +421,7 @@ def test_whisper_exception_sets_failed_status(client, sample_mp4):
     with patch("subprocess.run") as mock_ffmpeg:
         mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
-        with patch("main.WhisperModel", return_value=mock_model_instance):
+        with patch("main.whisperx.load_model", return_value=mock_model_instance):
             resp = client.post(f"/api/corpus/process/{video_id}")
             assert resp.status_code == 202
 
@@ -434,8 +444,8 @@ def test_whisper_exception_sets_failed_status(client, sample_mp4):
 
 
 def test_model_reused_across_processes(client, sample_mp4):
-    """WhisperModel is loaded only once; subsequent videos reuse the cached
-    model instance."""
+    """WhisperX model is reloaded per video: GPU memory is freed after
+    each ASR run so the next video loads a fresh model."""
     video_id_1 = upload_video(client, sample_mp4, "video1.mp4")
     video_id_2 = upload_video(client, sample_mp4, "video2.mp4")
 
@@ -445,12 +455,12 @@ def test_model_reused_across_processes(client, sample_mp4):
     segments, _texts = _make_mock_segments()
 
     mock_model_instance = MagicMock()
-    mock_model_instance.transcribe.return_value = (segments, None)
+    mock_model_instance.transcribe.return_value = {"segments": segments}
 
     with patch("subprocess.run") as mock_ffmpeg:
         mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
-        with patch("main.WhisperModel", return_value=mock_model_instance) as mock_whisper_cls, \
+        with patch("main.whisperx.load_model", return_value=mock_model_instance) as mock_whisper_cls, \
              patch("main._run_llm_paragraph_merge", side_effect=_mock_llm_merge):
             # Process first video
             resp1 = client.post(f"/api/corpus/process/{video_id_1}")
@@ -466,9 +476,9 @@ def test_model_reused_across_processes(client, sample_mp4):
             assert row2 is not None, "Video 2 did not finish in time"
             assert row2["status"] == "done"
 
-            # WhisperModel constructor should be called exactly once
-            assert mock_whisper_cls.call_count == 1, (
-                f"Expected WhisperModel to be constructed once, "
+            # Model is reloaded per video (GPU freed after each ASR run)
+            assert mock_whisper_cls.call_count == 2, (
+                f"Expected load_model called twice (once per video), "
                 f"got {mock_whisper_cls.call_count}"
             )
 
@@ -490,7 +500,7 @@ def test_wav_preserved_on_whisper_failure(client, sample_mp4):
     with patch("subprocess.run") as mock_ffmpeg:
         mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
-        with patch("main.WhisperModel", return_value=mock_model_instance):
+        with patch("main.whisperx.load_model", return_value=mock_model_instance):
             resp = client.post(f"/api/corpus/process/{video_id}")
             assert resp.status_code == 202
 

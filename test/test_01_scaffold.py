@@ -19,7 +19,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 # Helpers
 # ---------------------------------------------------------------------------
 
-DB_PATH = PROJECT_ROOT / "corpus.db"
+DB_PATH = PROJECT_ROOT / "../00-data/corpus_test.db"
 
 
 @pytest.fixture(autouse=True)
@@ -65,7 +65,7 @@ EXPECTED_TABLES = {
                "error_message", "uploaded_at"},
     "config": {"key", "value"},
     "asr_sentences": {"id", "video_id", "paragraph_id", "sentence_index",
-                      "start_time", "end_time", "text"},
+                      "start_time", "end_time", "text", "gap_similarity"},
     "corpus_paragraphs": {"id", "video_id", "paragraph_index",
                           "start_time", "end_time", "text"},
 }
@@ -113,15 +113,9 @@ def test_table_columns_correct(client):
 # Test: config table has 7 preset defaults
 # ---------------------------------------------------------------------------
 
-EXPECTED_CONFIG = {
-    "asr_model_size": "large-v3",
-    "asr_device": "cuda",
-    "asr_language": "auto",
-    "llm_endpoint": "http://localhost:11434",
-    "llm_temperature": "0.0",
-    "llm_prompt": "默认提示词",
-    "video_storage_path": "./videos",
-}
+from database import CONFIG_DEFAULTS
+
+EXPECTED_CONFIG = dict(CONFIG_DEFAULTS)
 
 
 def test_config_defaults(client):

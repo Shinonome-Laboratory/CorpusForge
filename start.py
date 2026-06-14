@@ -1,9 +1,9 @@
-"""一键启动：先停止旧服务，再运行 FastAPI 并自动打开浏览器。
+"""One-click start: stop old service, run FastAPI, open browser.
 
-用法:
-    python start.py              # 启动前运行环境检查（仅报告）
-    python start.py --fix        # 启动前自动修复环境问题
-    python start.py --no-check   # 跳过环境检查直接启动
+Usage:
+    python start.py              # Run env check before starting (report only)
+    python start.py --fix        # Auto-fix environment issues before starting
+    python start.py --no-check   # Skip environment check, start directly
 """
 
 import os
@@ -14,7 +14,6 @@ import time
 import webbrowser
 from pathlib import Path
 
-# 强制 UTF-8 输出，确保中日英三语正常显示
 try:
     sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
@@ -30,53 +29,20 @@ AUTO_FIX = "--fix" in sys.argv
 SKIP_CHECK = "--no-check" in sys.argv
 
 
-# =============================================================================
-# 三语辅助
-# =============================================================================
-
-def T(zh: str, ja: str, en: str) -> str:
-    """短消息：中 / 日 / EN 内联格式。"""
-    return f"{zh} / {ja} / {en}"
+def _header(title: str):
+    print("=" * 50)
+    print(f"  {title}")
+    print("=" * 50)
 
 
-def M(zh: str, ja: str, en: str) -> str:
-    """长消息：三行带语言标签。"""
-    return f"[ZH] {zh}\n[JA] {ja}\n[EN] {en}"
-
-
-def _header(title_zh: str, title_ja: str, title_en: str):
-    print("═" * 50)
-    print(f"  [ZH] {title_zh}")
-    print(f"  [JA] {title_ja}")
-    print(f"  [EN] {title_en}")
-    print("═" * 50)
-
-
-# =============================================================================
-# 主流程
-# =============================================================================
-
-_header(
-    "All for Style / 01-corpus 启动中…",
-    "All for Style / 01-corpus 起動中…",
-    "All for Style / 01-corpus Starting…",
-)
+# Main flow
+_header("All for Style / 01-corpus Starting...")
 print()
-print(M(
-    f"后端地址: {URL}",
-    f"バックエンドURL: {URL}",
-    f"Backend URL: {URL}",
-))
-print(M(
-    "按 Ctrl+C 停止服务",
-    "Ctrl+C でサービスを停止",
-    "Press Ctrl+C to stop service",
-))
+print(f"Backend URL: {URL}")
+print("Press Ctrl+C to stop service")
 print()
 
-# ---------------------------------------------------------------------------
-# 先跑一遍环境检查
-# ---------------------------------------------------------------------------
+# Environment check
 check_script = PROJECT_ROOT / "setup.py"
 if check_script.exists() and not SKIP_CHECK:
     args = [sys.executable, str(check_script)]
@@ -85,88 +51,49 @@ if check_script.exists() and not SKIP_CHECK:
     else:
         args.append("--check-only")
 
-    print(M(
-        ">>> 运行环境检查…",
-        ">>> 環境チェックを実行中…",
-        ">>> Running environment check…",
-    ))
+    print(">>> Running environment check...")
     result = subprocess.run(args, capture_output=False)
 
     if result.returncode != 0:
         print()
         if not AUTO_FIX:
-            print(M(
-                "⚠️  环境检查有未通过项。",
-                "⚠️  環境チェックに不合格項目があります。",
-                "⚠️  Environment check has failed items.",
-            ))
-            print(f"   python setup.py --fix    {T('自动修复', '自動修復', 'auto-fix')}")
-            print(f"   python start.py --fix    {T('修复并启动', '修復して起動', 'fix and start')}")
-            print(f"   python start.py --no-check   {T('跳过检查直接启动', 'チェックをスキップして起動', 'skip check and start')}")
+            print("WARN Environment check has failed items.")
+            print("   python setup.py --fix        Auto-fix")
+            print("   python start.py --fix        Fix and start")
+            print("   python start.py --no-check   Skip check and start")
             print()
             try:
-                ans = input(M(
-                    "   是否仍要继续启动？ [y/N]: ",
-                    "   それでも起動を続けますか？ [y/N]: ",
-                    "   Continue to start anyway? [y/N]: ",
-                )).strip().lower()
+                ans = input("   Continue to start anyway? [y/N]: ").strip().lower()
                 if ans not in ("y", "yes"):
-                    print(M(
-                        ">>> 已取消。",
-                        ">>> キャンセルしました。",
-                        ">>> Cancelled.",
-                    ))
+                    print(">>> Cancelled.")
                     sys.exit(1)
             except (EOFError, KeyboardInterrupt):
                 print()
                 sys.exit(1)
         else:
-            # --fix 模式下仍有不可修复的项
-            print(M(
-                "⚠️  部分问题无法自动修复，请手动处理后重试。",
-                "⚠️  一部の問題は自動修復できません。手動で対応して再試行してください。",
-                "⚠️  Some issues cannot be auto-fixed, please handle manually and retry.",
-            ))
+            print("WARN Some issues cannot be auto-fixed, please handle manually and retry.")
             sys.exit(result.returncode)
 
-# ---------------------------------------------------------------------------
-# 启动 uvicorn
-# ---------------------------------------------------------------------------
-print(M(
-    ">>> 检查并停止旧服务…",
-    ">>> 古いサービスをチェックして停止中…",
-    ">>> Checking and stopping old service…",
-))
+# Stop old service
+print(">>> Checking and stopping old service...")
 
 killed_any = False
 
-# 方案 1：通过 PID 文件精确终止
+# Method 1: PID file
 if PID_FILE.exists():
     try:
         old_pid = int(PID_FILE.read_text().strip())
         try:
             os.kill(old_pid, signal.SIGTERM)
-            print(T(
-                f"   ✅ 已终止旧进程 PID {old_pid}",
-                f"   ✅ 古いプロセス PID {old_pid} を終了しました",
-                f"   ✅ Killed old process PID {old_pid}",
-            ))
+            print(f"   OK Killed old process PID {old_pid}")
             killed_any = True
         except OSError:
-            print(T(
-                f"   ⚠️  PID {old_pid} 已不存在",
-                f"   ⚠️  PID {old_pid} は既に存在しません",
-                f"   ⚠️  PID {old_pid} no longer exists",
-            ))
+            print(f"   WARN PID {old_pid} no longer exists")
         PID_FILE.unlink()
     except (ValueError, OSError) as e:
-        print(T(
-            f"   ⚠️  读取 PID 文件失败: {e}",
-            f"   ⚠️  PID ファイルの読み取り失敗: {e}",
-            f"   ⚠️  Failed to read PID file: {e}",
-        ))
+        print(f"   WARN Failed to read PID file: {e}")
 
-# 方案 2：通过进程名查找并终止 uvicorn
+# Method 2: Find uvicorn by process name
 try:
     result = subprocess.run(
         ["tasklist", "/FI", "IMAGENAME eq python.exe", "/FO", "CSV", "/NH"],
@@ -186,21 +113,16 @@ try:
                          "get", "CommandLine"],
                         capture_output=True, text=True, timeout=5,
                     )
-                    cmdline = cmd_result.stdout.lower()
-                    if ("uvicorn" in cmdline or "main:app" in cmdline) and pid != os.getpid():
+                    if ("uvicorn" in cmd_result.stdout.lower() or "main:app" in cmd_result.stdout.lower()) and pid != os.getpid():
                         os.kill(pid, signal.SIGTERM)
-                        print(T(
-                            f"   ✅ 已终止 uvicorn 进程 PID {pid}",
-                            f"   ✅ uvicorn プロセス PID {pid} を終了しました",
-                            f"   ✅ Killed uvicorn process PID {pid}",
-                        ))
+                        print(f"   OK Killed uvicorn process PID {pid}")
                         killed_any = True
                 except Exception:
                     pass
 except Exception:
     pass
 
-# 方案 3：netstat 查找占用目标端口的进程
+# Method 3: Find by port 8000
 try:
     netstat_result = subprocess.run(
         ["netstat", "-ano", "-p", "TCP"],
@@ -214,11 +136,7 @@ try:
                     pid = int(parts[-1])
                     if pid != os.getpid():
                         os.kill(pid, signal.SIGTERM)
-                        print(T(
-                            f"   ✅ 已终止占用端口 {PORT} 的进程 PID {pid}",
-                            f"   ✅ ポート {PORT} を使用中のプロセス PID {pid} を終了しました",
-                            f"   ✅ Killed process PID {pid} occupying port {PORT}",
-                        ))
+                        print(f"   OK Killed process PID {pid} occupying port {PORT}")
                         killed_any = True
                 except (ValueError, OSError):
                     pass
@@ -226,18 +144,13 @@ except Exception:
     pass
 
 if killed_any:
-    # 给操作系统一点时间释放端口
     time.sleep(1.0)
     print()
 
-print(M(
-    f">>> 启动 FastAPI 服务 (uvicorn main:app --host {HOST} --port {PORT})…",
-    f">>> FastAPI サービスを起動中 (uvicorn main:app --host {HOST} --port {PORT})…",
-    f">>> Starting FastAPI service (uvicorn main:app --host {HOST} --port {PORT})…",
-))
+print(f">>> Starting FastAPI service (uvicorn main:app --host {HOST} --port {PORT})...")
 print()
 
-# 用 Popen 启动，捕获输出中的 "Uvicorn running" 信号后打开浏览器
+# Start uvicorn
 proc = subprocess.Popen(
     [
         sys.executable, "-m", "uvicorn",
@@ -252,45 +165,28 @@ proc = subprocess.Popen(
     encoding="utf-8",
 )
 
-# 写入 PID 文件，方便 stop.py 精确终止
 PID_FILE.write_text(str(proc.pid))
 
-# ---------------------------------------------------------------------------
-# 等待服务器就绪后打开浏览器
-# ---------------------------------------------------------------------------
+# Wait for server ready, then open browser
 browser_opened = False
 try:
     for line in proc.stdout:
         print(line, end="")
         if not browser_opened and "Uvicorn running on" in line:
-            # 给服务器一小段缓冲时间
             time.sleep(0.5)
-            print(M(
-                f"\n>>> 打开浏览器 → {URL}",
-                f"\n>>> ブラウザを開く → {URL}",
-                f"\n>>> Opening browser → {URL}",
-            ))
+            print(f"\n>>> Opening browser -> {URL}")
             print()
             webbrowser.open(URL)
             browser_opened = True
 except KeyboardInterrupt:
-    print(M(
-        "\n>>> 收到停止信号，正在关闭…",
-        "\n>>> 停止信号を受信、シャットダウン中…",
-        "\n>>> Received stop signal, shutting down…",
-    ))
+    print("\n>>> Received stop signal, shutting down...")
     proc.terminate()
     try:
         proc.wait(timeout=5)
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.wait()
-    # 清理 PID 文件
     if PID_FILE.exists():
         PID_FILE.unlink()
-    print(M(
-        ">>> 服务已停止。",
-        ">>> サービスが停止しました。",
-        ">>> Service stopped.",
-    ))
+    print(">>> Service stopped.")
     sys.exit(0)

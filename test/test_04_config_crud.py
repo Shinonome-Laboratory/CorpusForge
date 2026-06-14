@@ -14,11 +14,13 @@ import pytest
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from database import CONFIG_DEFAULTS
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-DB_PATH = PROJECT_ROOT / "corpus.db"
+DB_PATH = PROJECT_ROOT / "../00-data/corpus_test.db"
 
 ALL_VALID_KEYS = {
     "asr_model_size",
@@ -59,21 +61,17 @@ def client():
 
 def test_get_config_returns_all_defaults(client):
     """GET /api/corpus/config returns a JSON object with all 7 preset defaults."""
+    expected = dict(CONFIG_DEFAULTS)
     resp = client.get("/api/corpus/config")
     assert resp.status_code == 200, f"Expected 200, got {resp.status_code}"
     data = resp.json()
     assert isinstance(data, dict), f"Expected dict, got {type(data)}"
 
-    # Verify all 7 keys are present with their default values.
-    assert data["asr_model_size"] == "large-v3"
-    assert data["asr_device"] == "cuda"
-    assert data["asr_language"] == "auto"
-    assert data["llm_endpoint"] == "http://localhost:11434"
-    assert data["llm_temperature"] == "0.0"
-    assert data["llm_prompt"] == "默认提示词"
-    assert data["video_storage_path"] == "./videos"
+    # Verify all keys are present with their default values.
+    for key, value in expected.items():
+        assert data[key] == value, f"Config key '{key}': expected {value!r}, got {data.get(key)!r}"
 
-    assert len(data) == 7, f"Expected exactly 7 keys, got {len(data)}"
+    assert len(data) == len(expected), f"Expected exactly {len(expected)} keys, got {len(data)}"
 
 
 # ---------------------------------------------------------------------------
@@ -96,11 +94,9 @@ def test_put_config_writes_and_persists(client):
     assert data["llm_temperature"] == "0.8"
 
     # Verify unchanged keys still hold their defaults.
-    assert data["asr_device"] == "cuda"
-    assert data["asr_language"] == "auto"
-    assert data["llm_endpoint"] == "http://localhost:11434"
-    assert data["llm_prompt"] == "默认提示词"
-    assert data["video_storage_path"] == "./videos"
+    expected = dict(CONFIG_DEFAULTS)
+    for key in ("asr_device", "asr_language", "llm_endpoint", "llm_prompt", "video_storage_path"):
+        assert data[key] == expected[key], f"Unchanged key '{key}' should retain default {expected[key]!r}, got {data.get(key)!r}"
 
 
 def test_put_config_invalid_key_returns_400(client):
@@ -120,8 +116,10 @@ def test_put_config_mixed_valid_and_invalid_returns_400(client):
     # Confirm the valid key was NOT written (atomic rejection).
     get_resp = client.get("/api/corpus/config")
     data = get_resp.json()
-    assert data["asr_model_size"] == "large-v3", (
-        "Valid key should not have been written when invalid keys present"
+    expected_default = dict(CONFIG_DEFAULTS)["asr_model_size"]
+    assert data["asr_model_size"] == expected_default, (
+        f"Valid key should not have been written when invalid keys present "
+        f"(expected default {expected_default!r}, got {data['asr_model_size']!r})"
     )
 
 
