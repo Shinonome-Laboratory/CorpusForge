@@ -1,9 +1,12 @@
 """One-click start: stop old service, run FastAPI, open browser.
 
+Fast startup — does NOT run environment checks. The environment check lives
+in setup.py. Run it first if you need to verify or fix your environment:
+    python setup.py              # Check and ask before each fix
+    python setup.py --fix        # Check and auto-fix
+
 Usage:
-    python start.py              # Run env check before starting (report only)
-    python start.py --fix        # Auto-fix environment issues before starting
-    python start.py --no-check   # Skip environment check, start directly
+    python start.py              # Start directly (no env check)
 """
 
 import os
@@ -25,9 +28,6 @@ HOST = "0.0.0.0"
 URL = f"http://127.0.0.1:{PORT}"
 PID_FILE = PROJECT_ROOT / ".server.pid"
 
-AUTO_FIX = "--fix" in sys.argv
-SKIP_CHECK = "--no-check" in sys.argv
-
 
 def _header(title: str):
     print("=" * 50)
@@ -42,37 +42,8 @@ print(f"Backend URL: {URL}")
 print("Press Ctrl+C to stop service")
 print()
 
-# Environment check
-check_script = PROJECT_ROOT / "setup.py"
-if check_script.exists() and not SKIP_CHECK:
-    args = [sys.executable, str(check_script)]
-    if AUTO_FIX:
-        args.append("--fix")
-    else:
-        args.append("--check-only")
-
-    print(">>> Running environment check...")
-    result = subprocess.run(args, capture_output=False)
-
-    if result.returncode != 0:
-        print()
-        if not AUTO_FIX:
-            print("WARN Environment check has failed items.")
-            print("   python setup.py --fix        Auto-fix")
-            print("   python start.py --fix        Fix and start")
-            print("   python start.py --no-check   Skip check and start")
-            print()
-            try:
-                ans = input("   Continue to start anyway? [y/N]: ").strip().lower()
-                if ans not in ("y", "yes"):
-                    print(">>> Cancelled.")
-                    sys.exit(1)
-            except (EOFError, KeyboardInterrupt):
-                print()
-                sys.exit(1)
-        else:
-            print("WARN Some issues cannot be auto-fixed, please handle manually and retry.")
-            sys.exit(result.returncode)
+# Environment check moved to setup.py — run `python setup.py` separately if needed.
+# start.py skips it for faster startup.
 
 # Stop old service
 print(">>> Checking and stopping old service...")

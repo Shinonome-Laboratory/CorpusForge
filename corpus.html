@@ -365,7 +365,7 @@
             <label class="block text-[9px] text-surface-400 mb-0.5 ml-0.5 mt-1.5" data-i18n="settings_embedding_model">Embedding 模型</label>
             <label class="block text-[9px] text-surface-400 mb-0 ml-0.5 mt-1.5" data-i18n="settings_embedding_strategy">切分策略</label>
             <select id="llm-embedding-strategy" data-config-key="llm_embedding_strategy" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white mb-1" onchange="autoSaveConfig(this)">
-              <option value="stddev">标准差突降</option><option value="valley">谷底探测</option>
+              <option value="stddev" data-i18n="settings_strategy_stddev">标准差突降</option><option value="valley" data-i18n="settings_strategy_valley">谷底探测</option>
             </select>
             <select id="llm-embedding-model" data-config-key="llm_embedding_model" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white mb-1.5 truncate" onchange="autoSaveConfig(this)">
               <option value="paraphrase-multilingual-MiniLM-L12-v2">MiniLM (118MB)</option>
@@ -450,22 +450,33 @@
     </div>
   </div>
 
-  <!-- Console (250px) -->
-  <div class="console border-t border-surface-800/50 shrink-0 flex flex-col" style="height:250px" id="console">
-    <!-- Progress bar -->
-    <div class="shrink-0 px-4 pt-2.5 pb-1.5 border-b border-surface-800/30" id="console-progress-bar" style="display:none;">
-      <div class="flex items-center justify-between mb-1">
-        <span class="text-[10px] font-semibold text-accent-300 tracking-wide" id="console-stage-label" data-i18n="stage_ffmpeg">准备中…</span>
-        <span class="text-[10px] text-accent-300 font-mono tabular-nums" id="console-percent">0%</span>
-      </div>
-      <div class="h-1.5 bg-surface-800 rounded-full overflow-hidden">
-        <div class="h-full rounded-full transition-all duration-200 ease-out" id="console-progress-fill"
-             style="width:0%;background:linear-gradient(90deg,#6366f1,#818cf8,#a5b4fc);"></div>
-      </div>
+  <!-- Console (collapsible — click handle to expand upward) -->
+  <div class="console border-t border-surface-800/50 shrink-0 flex flex-col" id="console">
+    <!-- Handle bar: always visible, click to toggle. Collapsed = only this row. -->
+    <div class="shrink-0 flex items-center gap-2 px-4 h-8 cursor-pointer select-none hover:bg-white/[0.04] transition-colors"
+         id="console-handle" onclick="toggleConsole()">
+      <span class="text-[10px] text-surface-500 w-3 shrink-0" id="console-chevron">▴</span>
+      <span class="text-[10px] font-semibold text-accent-300 tracking-wide shrink-0" id="console-handle-stage" style="display:none;"></span>
+      <span class="flex-1 truncate text-[11px] text-surface-400" id="console-latest"><span class="dim" data-i18n="console_waiting">等待任务…</span></span>
+      <span class="text-[10px] text-accent-300 font-mono tabular-nums shrink-0" id="console-handle-percent" style="display:none;">0%</span>
     </div>
-    <!-- Log lines -->
-    <div class="flex-1 overflow-y-auto px-4 py-2 flex flex-col gap-px" id="console-lines">
-      <div class="dim"><span data-i18n="console_waiting">等待任务…</span> <span class="cursor"></span></div>
+    <!-- Expandable body -->
+    <div class="flex flex-col overflow-hidden" id="console-body" style="height:250px; display:none;">
+      <!-- Progress bar -->
+      <div class="shrink-0 px-4 pt-2.5 pb-1.5 border-b border-t border-surface-800/30" id="console-progress-bar" style="display:none;">
+        <div class="flex items-center justify-between mb-1">
+          <span class="text-[10px] font-semibold text-accent-300 tracking-wide" id="console-stage-label" data-i18n="stage_ffmpeg">准备中…</span>
+          <span class="text-[10px] text-accent-300 font-mono tabular-nums" id="console-percent">0%</span>
+        </div>
+        <div class="h-1.5 bg-surface-800 rounded-full overflow-hidden">
+          <div class="h-full rounded-full transition-all duration-200 ease-out" id="console-progress-fill"
+               style="width:0%;background:linear-gradient(90deg,#6366f1,#818cf8,#a5b4fc);"></div>
+        </div>
+      </div>
+      <!-- Log lines -->
+      <div class="flex-1 overflow-y-auto px-4 py-2 flex flex-col gap-px border-t border-surface-800/30" id="console-lines">
+        <div class="dim"><span data-i18n="console_waiting">等待任务…</span> <span class="cursor"></span></div>
+      </div>
     </div>
   </div>
 
@@ -496,8 +507,8 @@ Output ONLY a JSON array of integers. No other text.
 
 ASR sentences:</textarea>
 
-  <!-- Save FAB -->
-  <div class="fixed bottom-[270px] right-6 z-30">
+  <!-- Save FAB (bottom offset follows console height) -->
+  <div class="fixed right-6 z-30 transition-all duration-200" id="save-fab-wrap" style="bottom:52px;">
     <button id="save-btn" class="bg-accent-500 hover:bg-accent-600 text-white px-5 py-2.5 rounded-xl shadow-fab hover:shadow-fab-hover font-medium text-[13px] transition-all active:scale-[.97] flex items-center gap-2">
       <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5"/></svg>
       <span data-i18n="save_btn">保存同步</span>
@@ -661,8 +672,11 @@ const I18N = {
     settings_semantic_refine: "语义精修 (embedding) 可选",
     settings_merge_mode: "合并模式",
     settings_embedding_model: "Embedding 模型",
+    settings_embedding_strategy: "切分策略",
     settings_embedding_threshold: "切分阈值",
     settings_refresh_models: "刷新模型列表",
+    settings_strategy_stddev: "标准差突降",
+    settings_strategy_valley: "谷底探测",
     // video list
     video_list_title: "视频列表",
     upload_btn: "+ 上传视频",
@@ -708,6 +722,7 @@ const I18N = {
     export_paragraphs: "└ 段落 (Paragraphs)",
     // console
     console_waiting: "等待任务…",
+    console_toggle_hint: "点击展开 / 收起控制台",
     stage_ffmpeg: "FFmpeg 提取音频",
     stage_whisper_load: "Whisper 加载模型",
     stage_whisper_asr: "Whisper 语音识别",
@@ -761,6 +776,9 @@ const I18N = {
     word_paragraphs: "段落",
     word_sentences_unit: "句",
     word_second: "秒",
+    // dynamic UI strings
+    sim_tooltip: "余弦相似度 (与下一句)",
+    model_manual_suffix: " (手动)",
   },
   en: {
     brand: "Transcription Paragraph Editor",
@@ -791,7 +809,13 @@ const I18N = {
     settings_prompt: "Prompt",
     settings_edit_prompt: "Edit",
     settings_semantic_refine: "Semantic refine (embedding) optional",
+    settings_merge_mode: "Merge Mode",
+    settings_embedding_model: "Embedding Model",
+    settings_embedding_strategy: "Split Strategy",
+    settings_embedding_threshold: "Split Threshold",
     settings_refresh_models: "Refresh model list",
+    settings_strategy_stddev: "Std-dev drop",
+    settings_strategy_valley: "Valley detection",
     video_list_title: "Videos",
     upload_btn: "+ Upload Video",
     no_videos: "No videos",
@@ -833,6 +857,7 @@ const I18N = {
     export_asr_sentences: "└ Sentences (ASR)",
     export_paragraphs: "└ Paragraphs",
     console_waiting: "Waiting for tasks…",
+    console_toggle_hint: "Click to expand / collapse console",
     stage_ffmpeg: "FFmpeg audio extraction",
     stage_whisper_load: "Whisper loading model",
     stage_whisper_asr: "Whisper ASR",
@@ -881,6 +906,9 @@ const I18N = {
     word_paragraphs: "paragraphs",
     word_sentences_unit: "sentences",
     word_second: "s",
+    // dynamic UI strings
+    sim_tooltip: "Cosine similarity (to next sentence)",
+    model_manual_suffix: " (manual)",
   },
   ja: {
     brand: "書き起こし段落エディタ",
@@ -911,7 +939,13 @@ const I18N = {
     settings_prompt: "プロンプト",
     settings_edit_prompt: "編集",
     settings_semantic_refine: "意味精修 (embedding) オプション",
+    settings_merge_mode: "結合モード",
+    settings_embedding_model: "Embedding モデル",
+    settings_embedding_strategy: "分割戦略",
+    settings_embedding_threshold: "分割閾値",
     settings_refresh_models: "モデル一覧を更新",
+    settings_strategy_stddev: "標準偏差ドロップ",
+    settings_strategy_valley: "谷底検出",
     video_list_title: "動画一覧",
     upload_btn: "+ 動画アップロード",
     no_videos: "動画なし",
@@ -953,6 +987,7 @@ const I18N = {
     export_asr_sentences: "└ 文 (ASR)",
     export_paragraphs: "└ 段落",
     console_waiting: "タスク待機中…",
+    console_toggle_hint: "クリックでコンソールを展開 / 折りたたみ",
     stage_ffmpeg: "FFmpeg 音声抽出",
     stage_whisper_load: "Whisper モデル読込",
     stage_whisper_asr: "Whisper 音声認識",
@@ -1001,6 +1036,9 @@ const I18N = {
     word_paragraphs: "段落",
     word_sentences_unit: "文",
     word_second: "秒",
+    // dynamic UI strings
+    sim_tooltip: "コサイン類似度（次の文へ）",
+    model_manual_suffix: "（手動）",
   }
 };
 
@@ -1020,20 +1058,14 @@ function t(key, vars) {
 const LANG_LABELS = { zh: '中文', en: 'English', ja: '日本語' };
 const LANG_ORDER = ['zh', 'en', 'ja'];
 
-// 初始化语言按钮
-(function() {
+// 应用当前语言到所有静态 data-i18n 元素（含按钮标签、文档标题、placeholder）
+function applyStaticI18n() {
   const btn = document.getElementById('lang-switch');
   if (btn) btn.textContent = LANG_LABELS[currentLang] || '中文';
   document.documentElement.lang = currentLang;
-})();
-
-// 语言切换处理
-document.getElementById('lang-switch').addEventListener('click', function() {
-  const idx = LANG_ORDER.indexOf(currentLang);
-  currentLang = LANG_ORDER[(idx + 1) % LANG_ORDER.length];
-  localStorage.setItem('ui_lang', currentLang);
-  document.documentElement.lang = currentLang;
-  this.textContent = LANG_LABELS[currentLang];
+  document.title = t('brand');
+  const cHandle = document.getElementById('console-handle');
+  if (cHandle) cHandle.title = t('console_toggle_hint');
   // 更新所有 data-i18n 元素
   document.querySelectorAll('[data-i18n]').forEach(el => {
     const key = el.getAttribute('data-i18n');
@@ -1045,6 +1077,17 @@ document.getElementById('lang-switch').addEventListener('click', function() {
     const key = el.getAttribute('data-i18n-placeholder');
     el.placeholder = t(key);
   });
+}
+
+// 初始化：恢复已保存的语言偏好（首屏即应用，无需点击）
+applyStaticI18n();
+
+// 语言切换处理
+document.getElementById('lang-switch').addEventListener('click', function() {
+  const idx = LANG_ORDER.indexOf(currentLang);
+  currentLang = LANG_ORDER[(idx + 1) % LANG_ORDER.length];
+  localStorage.setItem('ui_lang', currentLang);
+  applyStaticI18n();
   // 重新渲染动态内容
   refreshUI();
 });
@@ -1656,7 +1699,7 @@ function renderParagraphCard(p) {
         if (val < 0.5) sim.className += ' bg-red-100 text-red-600';
         else if (val < 0.7) sim.className += ' bg-yellow-100 text-yellow-700';
         else sim.className += ' bg-green-100 text-green-600';
-        sim.title = '余弦相似度 (与下一句)';
+        sim.title = t('sim_tooltip');
         entry.appendChild(sim);
       }
 
@@ -2343,31 +2386,31 @@ function exportDashboardData(format, source) {
     if (source === 'paragraphs') {
       const exportData = { video_name: videoName, corpus_paragraphs: paraData };
       downloadBlob(JSON.stringify(exportData, null, 2), `${videoName}_paragraphs.json`, 'application/json');
-      showToast(t('toast_export_ok', {fmt: 'JSON (段落)'}));
+      showToast(t('toast_export_ok', {fmt: 'JSON (' + t('word_paragraphs') + ')'}));
     } else {
       const exportData = { video_name: videoName, asr_sentences: asrData };
       downloadBlob(JSON.stringify(exportData, null, 2), `${videoName}_asr.json`, 'application/json');
-      showToast(t('toast_export_ok', {fmt: 'JSON (句子)'}));
+      showToast(t('toast_export_ok', {fmt: 'JSON (' + t('word_sentences_unit') + ')'}));
     }
   } else if (format === 'csv') {
     if (source === 'paragraphs') {
       const csv = buildCSV(['paragraph_index', 'start_time', 'end_time', 'text'], paraData);
       downloadBlob(csv, `${videoName}_paragraphs.csv`, 'text/csv;charset=utf-8');
-      showToast(t('toast_export_ok', {fmt: 'CSV (段落)'}));
+      showToast(t('toast_export_ok', {fmt: 'CSV (' + t('word_paragraphs') + ')'}));
     } else {
       const csv = buildCSV(['sentence_index', 'start_time', 'end_time', 'text'], asrData);
       downloadBlob(csv, `${videoName}_asr.csv`, 'text/csv;charset=utf-8');
-      showToast(t('toast_export_ok', {fmt: 'CSV (句子)'}));
+      showToast(t('toast_export_ok', {fmt: 'CSV (' + t('word_sentences_unit') + ')'}));
     }
   } else if (format === 'xlsx') {
     if (source === 'paragraphs') {
-      const xlsx = buildXLSX(['paragraph_index', 'start_time', 'end_time', 'text'], paraData, '段落');
+      const xlsx = buildXLSX(['paragraph_index', 'start_time', 'end_time', 'text'], paraData, t('word_paragraphs'));
       downloadBlob(xlsx, `${videoName}_paragraphs.xls`, 'application/vnd.ms-excel');
-      showToast(t('toast_export_ok', {fmt: 'Excel (段落)'}));
+      showToast(t('toast_export_ok', {fmt: 'Excel (' + t('word_paragraphs') + ')'}));
     } else {
-      const xlsx = buildXLSX(['sentence_index', 'start_time', 'end_time', 'text'], asrData, '句子');
+      const xlsx = buildXLSX(['sentence_index', 'start_time', 'end_time', 'text'], asrData, t('word_sentences_unit'));
       downloadBlob(xlsx, `${videoName}_asr.xls`, 'application/vnd.ms-excel');
-      showToast(t('toast_export_ok', {fmt: 'Excel (句子)'}));
+      showToast(t('toast_export_ok', {fmt: 'Excel (' + t('word_sentences_unit') + ')'}));
     }
   }
 }
@@ -2607,7 +2650,7 @@ async function refreshOllamaModels() {
   if (currentValue && !models.includes(currentValue)) {
     var opt = document.createElement('option');
     opt.value = currentValue;
-    opt.textContent = currentValue + ' (手动)';
+    opt.textContent = currentValue + t('model_manual_suffix');
     opt.selected = true;
     sel.appendChild(opt);
   }
@@ -2793,6 +2836,11 @@ if (document.readyState !== 'loading') {
     if (pgStage) pgStage.textContent = stageLabel(percent);
     if (pgPct) pgPct.textContent = percent + '%';
     if (pgFill) pgFill.style.width = percent + '%';
+    // Mirror stage + percent into the collapsed handle bar
+    var hStage = document.getElementById('console-handle-stage');
+    var hPct   = document.getElementById('console-handle-percent');
+    if (hStage) { hStage.textContent = stageLabel(percent); hStage.style.display = ''; }
+    if (hPct)   { hPct.textContent = percent + '%'; hPct.style.display = ''; }
     window._lastProgressPct = percent;
     // Update video list progress bars in-place — do NOT rebuild the
     // entire list (would reset the <video> element and cause flicker).
@@ -2831,6 +2879,11 @@ if (document.readyState !== 'loading') {
       message;
     consoleLines.appendChild(line);
     consoleLines.scrollTop = consoleLines.scrollHeight;
+    // Mirror the latest line into the collapsed handle bar
+    var latest = document.getElementById('console-latest');
+    if (latest) {
+      latest.innerHTML = '<span class="' + cssClass + '">' + category + '</span> ' + message;
+    }
   }
 
   function connectSSE() {
@@ -2854,7 +2907,13 @@ if (document.readyState !== 'loading') {
       if (payload.category === '[DONE]' && parseInt(payload.message,10) === 100) {
         updateProgressBar(100);
         addLogLine(payload.category, payload.message, payload.timestamp);
-        setTimeout(function() { if (pgBar) pgBar.style.display = 'none'; }, 2000);
+        setTimeout(function() {
+          if (pgBar) pgBar.style.display = 'none';
+          var hStage = document.getElementById('console-handle-stage');
+          var hPct   = document.getElementById('console-handle-percent');
+          if (hStage) hStage.style.display = 'none';
+          if (hPct)   hPct.style.display = 'none';
+        }, 2000);
         return;
       }
 
@@ -2904,6 +2963,35 @@ if (document.readyState !== 'loading') {
 
   connectSSE();
 })();
+
+// ═══ Collapsible console ═════════════════════════
+// 平时折叠，仅在把手栏显示最新状态；点击把手向上展开完整日志。
+function setConsoleCollapsed(collapsed) {
+  const body = document.getElementById('console-body');
+  const chevron = document.getElementById('console-chevron');
+  if (!body) return;
+  body.style.display = collapsed ? 'none' : 'flex';
+  if (chevron) chevron.textContent = collapsed ? '▴' : '▾';
+  localStorage.setItem('console_collapsed', collapsed ? '1' : '0');
+  syncFabPosition();
+}
+
+function toggleConsole() {
+  const body = document.getElementById('console-body');
+  const collapsed = !body || body.style.display === 'none';
+  setConsoleCollapsed(!collapsed);
+}
+
+// Save FAB 的底部偏移跟随控制台实际高度
+function syncFabPosition() {
+  const fab = document.getElementById('save-fab-wrap');
+  const consoleEl = document.getElementById('console');
+  if (fab && consoleEl) fab.style.bottom = (consoleEl.offsetHeight + 18) + 'px';
+}
+
+// 初始化：默认折叠（除非用户上次手动展开过）
+setConsoleCollapsed(localStorage.getItem('console_collapsed') !== '0');
+window.addEventListener('resize', syncFabPosition);
 
 // ═══ Toast helper ═══════════════════════════════
 function showToast(msg) {

@@ -348,20 +348,11 @@ function t(key, vars) {
 const LANG_LABELS = { zh: '中文', en: 'English', ja: '日本語' };
 const LANG_ORDER = ['zh', 'en', 'ja'];
 
-// 初始化语言按钮
-(function() {
+// 应用当前语言到所有静态 data-i18n 元素（含按钮标签、文档标题、placeholder）
+function applyStaticI18n() {
   const btn = document.getElementById('lang-switch');
   if (btn) btn.textContent = LANG_LABELS[currentLang] || '中文';
   document.documentElement.lang = currentLang;
-})();
-
-// Lang switch handler
-document.getElementById('lang-switch').addEventListener('click', function() {
-  const idx = LANG_ORDER.indexOf(currentLang);
-  currentLang = LANG_ORDER[(idx + 1) % LANG_ORDER.length];
-  localStorage.setItem('ui_lang', currentLang);
-  document.documentElement.lang = currentLang;
-  this.textContent = LANG_LABELS[currentLang];
   document.querySelectorAll('[data-i18n]').forEach(el => {
     const key = el.getAttribute('data-i18n');
     if (['INPUT','TEXTAREA'].includes(el.tagName)) return;
@@ -370,32 +361,36 @@ document.getElementById('lang-switch').addEventListener('click', function() {
   document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
     el.placeholder = t(el.getAttribute('data-i18n-placeholder'));
   });
-  // Re-render status bar and schema
+}
+
+// Re-render dynamic content (status bar, schema, table, row counts) after a lang change
+function refreshDynamicI18n() {
   if (_lastStatusKey) {
     STATUS.textContent = t(_lastStatusKey, _lastStatusVars);
   }
   renderSchema();
   if (activeTable) loadTableData(activeTable);
   if (db) renderRowCounts();
+}
+
+// 初始化：恢复已保存的语言偏好（首屏即应用，无需点击）
+applyStaticI18n();
+
+// Lang switch handler
+document.getElementById('lang-switch').addEventListener('click', function() {
+  const idx = LANG_ORDER.indexOf(currentLang);
+  currentLang = LANG_ORDER[(idx + 1) % LANG_ORDER.length];
+  localStorage.setItem('ui_lang', currentLang);
+  applyStaticI18n();
+  refreshDynamicI18n();
 });
 
 // Listen for lang changes from parent window (corpus.html)
 window.addEventListener('storage', function(e) {
   if (e.key === 'ui_lang' && e.newValue && I18N[e.newValue]) {
     currentLang = e.newValue;
-    const lb = document.getElementById('lang-switch'); if (lb) lb.textContent = LANG_LABELS[currentLang];
-    document.documentElement.lang = currentLang;
-    document.querySelectorAll('[data-i18n]').forEach(el => {
-      const key = el.getAttribute('data-i18n');
-      if (['INPUT','TEXTAREA'].includes(el.tagName)) return;
-      el.textContent = t(key);
-    });
-    if (_lastStatusKey) {
-      STATUS.textContent = t(_lastStatusKey, _lastStatusVars);
-    }
-    renderSchema();
-    if (activeTable) loadTableData(activeTable);
-    if (db) renderRowCounts();
+    applyStaticI18n();
+    refreshDynamicI18n();
   }
 });
 
@@ -462,11 +457,68 @@ const CONFIG_DEFAULTS = [
   ['video_storage_path', '../00-data/uploadvideo/'],
 ];
 
+// The schema currently shown in the sidebar.
+// Before a DB is loaded → the static SCHEMA above (preview of the canonical tables).
+// After a DB is loaded → introspected from the actual database (ALL tables).
+let activeSchema = SCHEMA;
+
+// ═══ Introspect the real schema from a loaded sql.js database ═══
+// Reads sqlite_master + PRAGMA so every table in the file is listed, not just
+// the hardcoded ones. Returns an object shaped like SCHEMA.
+function introspectSchema(database) {
+  const schema = {};
+  let tables = [];
+  try {
+    const res = database.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    );
+    if (res.length) tables = res[0].values.map(r => r[0]);
+  } catch (e) {
+    return SCHEMA;  // introspection failed → keep static preview
+  }
+  if (!tables.length) return SCHEMA;
+
+  for (const tname of tables) {
+    const cols = [];
+    try {
+      const info = database.exec(`PRAGMA table_info("${tname}")`);
+      if (info.length) {
+        // PRAGMA table_info columns: cid, name, type, notnull, dflt_value, pk
+        for (const [, name, type, notnull, dflt, pk] of info[0].values) {
+          const col = { name, type: type || '' };
+          if (pk) col.pk = true;
+          if (notnull) col.nn = true;
+          if (dflt !== null && dflt !== undefined) col.default = String(dflt);
+          cols.push(col);
+        }
+      }
+    } catch (e) { /* table without info — skip columns */ }
+
+    const fks = [];
+    try {
+      const fkInfo = database.exec(`PRAGMA foreign_key_list("${tname}")`);
+      if (fkInfo.length) {
+        const c = fkInfo[0].columns;
+        const iFrom = c.indexOf('from'), iTable = c.indexOf('table'), iTo = c.indexOf('to');
+        for (const row of fkInfo[0].values) {
+          const from = row[iFrom], refT = row[iTable], to = row[iTo];
+          fks.push(`FOREIGN KEY (${from}) → ${refT}(${to})`);
+          const col = cols.find(x => x.name === from);
+          if (col) col.fk = `${refT}(${to})`;
+        }
+      }
+    } catch (e) { /* no FKs */ }
+
+    schema[tname] = { columns: cols, fks };
+  }
+  return schema;
+}
+
 // ═══ Render schema sidebar ═══
 function renderSchema() {
   const container = document.getElementById('schema-cards');
   let html = '';
-  for (const [tname, tdef] of Object.entries(SCHEMA)) {
+  for (const [tname, tdef] of Object.entries(activeSchema)) {
     html += `<div class="table-card" onclick="selectTable('${tname}')" id="card-${tname}">
       <div class="tname">
         <span class="icon">📄</span> ${tname}
@@ -554,6 +606,8 @@ async function loadFile(event) {
     document.getElementById('file-label').classList.add('connected');
     document.getElementById('refresh-btn').style.display = 'none';
     document.getElementById('content-body').innerHTML = '<div class="empty"><div class="icon">📋</div><div>' + t('click_table_rw') + '</div></div>';
+    activeSchema = introspectSchema(db);  // list ALL real tables
+    renderSchema();
     renderRowCounts();
   } catch (e) {
     setStatus('err_open', {msg: e.message}, false);
@@ -576,6 +630,8 @@ async function loadDefault() {
     document.getElementById('file-label').classList.add('connected');
     document.getElementById('refresh-btn').style.display = 'inline-block';
     document.getElementById('content-body').innerHTML = '<div class="empty"><div class="icon">📋</div><div>' + t('click_table') + '</div></div>';
+    activeSchema = introspectSchema(db);  // list ALL real tables
+    renderSchema();
     renderRowCounts();
     // Fetch the absolute filesystem path from the server
     try {
@@ -593,7 +649,7 @@ async function loadDefault() {
 
 function renderRowCounts() {
   if (!db) return;
-  for (const tname of Object.keys(SCHEMA)) {
+  for (const tname of Object.keys(activeSchema)) {
     try {
       const result = db.exec(`SELECT COUNT(*) AS cnt FROM "${tname}"`);
       const card = document.getElementById(`card-${tname}`);
@@ -615,14 +671,14 @@ function renderRowCounts() {
 let activeTable = null;
 
 function getPK(tname) {
-  const t = SCHEMA[tname];
+  const t = activeSchema[tname];
   if (!t) return 'id';
   const pk = t.columns.find(c => c.pk);
   return pk ? pk.name : 'id';
 }
 
 function getColType(tname, colName) {
-  const t = SCHEMA[tname];
+  const t = activeSchema[tname];
   if (!t) return 'TEXT';
   const col = t.columns.find(c => c.name === colName);
   return col ? col.type : 'TEXT';
@@ -655,7 +711,7 @@ function loadTableData(tname) {
     const rows = result[0].values;
     const pk = getPK(tname);
     const pkIdx = cols.indexOf(pk);
-    header.innerHTML = `<span>📄 ${tname}</span><span class="row-count">${t('rows_label', {n: rows.length})} <span style="color:#a78bfa;font-size:9px;">${t('dblclick_edit')}</span></span>`;
+    header.innerHTML = `<span>📄 ${tname}</span><span class="row-count"><span class="rc-text">${t('rows_label', {n: rows.length})}</span> <span style="color:#a78bfa;font-size:9px;">${t('dblclick_edit')}</span></span>`;
 
     let html = '<table class="data-table"><thead><tr>';
     html += '<th style="width:28px;"></th>';
@@ -851,13 +907,10 @@ async function deleteRow(btn, tname, pk, pkIdx, rows) {
     tr.style.opacity = '0';
     setTimeout(() => tr.remove(), 300);
 
-    // Update header row count
-    const header = document.getElementById('content-header');
-    const countMatch = header.innerHTML.match(/(\d+) 行/);
-    if (countMatch) {
-      const newCount = Math.max(0, parseInt(countMatch[1]) - 1);
-      header.innerHTML = header.innerHTML.replace(/\d+ 行/, t('rows_label', {n: newCount}));
-    }
+    // Update header row count (language-independent: recompute from remaining rows)
+    const remaining = Math.max(0, document.querySelectorAll('#content-body tbody tr').length - 1);
+    const rcText = document.querySelector('#content-header .rc-text');
+    if (rcText) rcText.textContent = t('rows_label', {n: remaining});
     renderRowCounts();
   } catch (e) {
     btn.style.color = '#ef4444';

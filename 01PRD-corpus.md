@@ -254,7 +254,7 @@ FFmpeg 后、ASR 每 10 句、LLM 每 16 token、段落合并前。
 | 脚本 | 功能 |
 |------|------|
 | `setup.py` | 10 项环境检查 + 自动修复 |
-| `start.py` | 停止旧服务 → 环境检查 → uvicorn → 浏览器 |
+| `start.py` | 停止旧服务 → uvicorn → 浏览器（已移除环境检查，加快启动；检查见 `setup.py`） |
 | `stop.py` | 三种方式终止 uvicorn 进程 |
 
 ---
