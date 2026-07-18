@@ -67,7 +67,7 @@
 
 ### 调试小贴士
 
-两个 HTML 文件（[`corpus.html`](corpus.html) 和 [`db-viewer.html`](db-viewer.html)）可以直接在 **VSCode 集成浏览器**中打开调试，不用起后端。页面底部的**SSE 实时控制台**是开发排错利器——FFmpeg 进度、Whisper 状态、LLM 调用详情、Python Traceback 堆栈全都在里面实时滚动，比翻终端日志直观得多。数据库交互的 API 封装在独立的 [`corpus-api.js`](corpus-api.js) 里，零依赖、跨平台（浏览器 / Deno / Node 都能跑），方便你后续做二次开发或脚本调用。
+两个 HTML 文件（[`corpus.html`](corpus.html) 和 [`db-viewer.html`](db-viewer.html)）可以直接在 **VSCode 集成浏览器**中打开调试，不用起后端。页面底部的**SSE 实时控制台**是开发排错利器——FFmpeg 进度、Whisper 状态、LLM 调用详情、Python Traceback 堆栈全都在里面实时滚动，比翻终端日志直观得多。下游应用直接用 `sqlite3` 读共享库或 `fetch` 调 REST API 即可（参见 [HANDOFF.md](HANDOFF.md) 的 SQL 与调用示例）。
 
 ### ⚠️ Ollama 模型选型避坑
 
@@ -339,7 +339,7 @@ Honestly, if someone asked me to read this code line by line, my eyes would **bl
 
 ### Debugging tips
 
-Both HTML files ([`corpus.html`](corpus.html) and [`db-viewer.html`](db-viewer.html)) can be opened directly in **VSCode's integrated browser** for debugging — no backend needed. The bottom-panel **SSE live console** is your best friend for development troubleshooting — FFmpeg progress, Whisper status, LLM call details, and Python tracebacks all stream there in real time, way more intuitive than digging through terminal logs. The database API is wrapped in the standalone [`corpus-api.js`](corpus-api.js), zero-dependency and cross-platform (Browser / Deno / Node), ready for downstream development or scripting.
+Both HTML files ([`corpus.html`](corpus.html) and [`db-viewer.html`](db-viewer.html)) can be opened directly in **VSCode's integrated browser** for debugging — no backend needed. The bottom-panel **SSE live console** is your best friend for development troubleshooting — FFmpeg progress, Whisper status, LLM call details, and Python tracebacks all stream there in real time, way more intuitive than digging through terminal logs. Downstream apps read the shared SQLite DB directly (`sqlite3`) or call the REST API with plain `fetch` — see [HANDOFF.md](HANDOFF.md) for SQL and API examples.
 
 ### ⚠️ Ollama model selection: avoid thinking models
 
@@ -611,7 +611,7 @@ ASR 文字起こしツールは世の中に数多くありますが、**書き�
 
 ### デバッグのヒント
 
-2 つの HTML ファイル（[`corpus.html`](corpus.html) と [`db-viewer.html`](db-viewer.html)）は **VSCode 統合ブラウザ** で直接開いてデバッグできます。バックエンド不要です。画面下部の **SSE ライブコンソール** は開発時のトラブルシューティングに最適——FFmpeg の進捗、Whisper の状態、LLM 呼び出しの詳細、Python のトレースバックがリアルタイムで流れ、ターミナルログを漁るよりはるかに直感的です。データベース操作 API はスタンドアロンの [`corpus-api.js`](corpus-api.js) にカプセル化されており、依存ゼロ・クロスプラットフォーム（ブラウザ / Deno / Node）で、二次開発やスクリプト呼び出しにすぐ活用できます。
+2 つの HTML ファイル（[`corpus.html`](corpus.html) と [`db-viewer.html`](db-viewer.html)）は **VSCode 統合ブラウザ** で直接開いてデバッグできます。バックエンド不要です。画面下部の **SSE ライブコンソール** は開発時のトラブルシューティングに最適——FFmpeg の進捗、Whisper の状態、LLM 呼び出しの詳細、Python のトレースバックがリアルタイムで流れ、ターミナルログを漁るよりはるかに直感的です。下流アプリは共有 SQLite DB を `sqlite3` で直接読むか、素の `fetch` で REST API を呼べば十分です（SQL と API の例は [HANDOFF.md](HANDOFF.md) を参照）。
 
 ### ⚠️ Ollama モデル選択の注意：思考モデルは避けて
 
