@@ -376,14 +376,16 @@ def test_stop_returns_404_for_nonexistent_video(client):
 # ---------------------------------------------------------------------------
 
 
-def test_startup_recovers_pending_videos(client, sample_mp4):
-    """On server startup, all videos with status='pending' are auto-queued.
+def test_startup_does_not_auto_queue_pending_videos(client, sample_mp4):
+    """Startup recovery is deliberately DISABLED — pending videos stay pending.
 
-    Simulates a restart by creating a fresh TestClient after seeding the DB
-    with a pending video, which triggers the lifespan startup event again.
+    Auto-queueing on boot was removed on purpose (PRD §8): restarting the
+    server must never kick off long GPU jobs behind the user's back.  A
+    pending video is only processed when the user explicitly presses start.
+
+    Simulates a restart by opening a fresh TestClient, which fires the
+    lifespan startup event again.
     """
-    # Use the first client to upload a video and get a valid file on disk,
-    # then manually set it back to 'pending'.
     video_id = upload_video(client, sample_mp4, "recovery_test.mp4")
     _create_dummy_wav(video_id)
 
@@ -392,10 +394,9 @@ def test_startup_recovers_pending_videos(client, sample_mp4):
     conn.commit()
     conn.close()
 
-    # Create a new TestClient — its lifespan will scan for pending videos
-    # and push them into the queue.
-    from main import app
     from fastapi.testclient import TestClient
+
+    from main import app
 
     mock_model = MagicMock()
     mock_model.transcribe.return_value = {"segments": _make_mock_segments()}
@@ -404,15 +405,46 @@ def test_startup_recovers_pending_videos(client, sample_mp4):
         mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
         with patch("main.whisperx.load_model", return_value=mock_model), \
              patch("main._run_llm_paragraph_merge", side_effect=_mock_llm_merge):
-            with TestClient(app) as tc2:
-                # The pending video should be picked up and processed.
-                row = _wait_for_status(video_id, {"done", "failed"}, timeout=10.0)
-                assert row is not None, (
-                    "Pending video should be auto-processed on startup"
+            with TestClient(app):
+                # Give a worker that *would* pick it up ample time to do so.
+                moved = _wait_for_status(
+                    video_id, {"processing", "done", "failed"}, timeout=3.0
                 )
-                assert row["status"] == "done", (
-                    f"Expected 'done' after recovery, got '{row['status']}'"
+                assert moved is None, (
+                    "Startup must NOT auto-queue pending videos, but the "
+                    f"video moved to '{moved['status'] if moved else '?'}'"
                 )
+
+    conn = get_db(str(DB_PATH))
+    row = conn.execute(
+        "SELECT status FROM videos WHERE id=?", (video_id,)
+    ).fetchone()
+    conn.close()
+    assert row["status"] == "pending", (
+        f"Expected the video to stay 'pending', got '{row['status']}'"
+    )
+
+
+def test_pending_video_still_processes_when_user_starts_it(client, sample_mp4):
+    """The flip side of the above: an explicit start request DOES process it.
+
+    Guards against 'fixing' the no-auto-queue rule by breaking the queue.
+    """
+    video_id = upload_video(client, sample_mp4, "manual_start.mp4")
+    _create_dummy_wav(video_id)
+
+    mock_model = MagicMock()
+    mock_model.transcribe.return_value = {"segments": _make_mock_segments()}
+
+    with patch("subprocess.run") as mock_run:
+        mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+        with patch("main.whisperx.load_model", return_value=mock_model), \
+             patch("main._run_llm_paragraph_merge", side_effect=_mock_llm_merge):
+            resp = client.post(f"/api/corpus/process/{video_id}")
+            assert resp.status_code == 202
+
+            row = _wait_for_status(video_id, {"done"})
+            assert row is not None and row["status"] == "done"
 
 
 def test_completed_videos_not_affected_by_recovery(client, sample_mp4):
