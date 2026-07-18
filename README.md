@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/frontend-Vanilla_JS-yellow" alt="Vanilla JS">
   <img src="https://img.shields.io/badge/ASR-WhisperX_|_Whisper-green" alt="WhisperX/Faster-Whisper">
   <img src="https://img.shields.io/badge/LLM-Ollama-orange" alt="Ollama">
-  <img src="https://img.shields.io/badge/test-18_pytest-f472b6" alt="18 tests">
+  <img src="https://img.shields.io/badge/test-19_pytest-f472b6" alt="19 tests">
 </p>
 
 <details>
@@ -25,7 +25,7 @@
   <img src="https://img.shields.io/badge/frontend-Vanilla_JS-yellow" alt="Vanilla JS">
   <img src="https://img.shields.io/badge/ASR-WhisperX_|_Whisper-green" alt="WhisperX/Faster-Whisper">
   <img src="https://img.shields.io/badge/LLM-Ollama-orange" alt="Ollama">
-  <img src="https://img.shields.io/badge/test-18_pytest-f472b6" alt="18 tests">
+  <img src="https://img.shields.io/badge/test-19_pytest-f472b6" alt="19 tests">
 </p>
 
 <p align="center"><em>🤖 这份 README 也是 LLM 生成的——代码是 Vibe Coding，文档当然也不例外。</em></p>
@@ -40,6 +40,7 @@
 - **✏️ 双栏可视化编辑**：左栏 ASR 句子（点击跳视频）+ 右栏段落卡片（内联编辑、句子拖拽、段落插入/删除）
 - **💾 智能草稿保存**：编辑自动防抖写入 localStorage，一键全量保存至 SQLite 数据库
 - **📊 实时控制台**：SSE 推送处理管线进度（FFmpeg → Whisper → LLM → 精修 → 落盘），断线自动重连
+- **👥 教师档案管理**：教师 → 课程 → 视频三层归属；档案页统一管理（课程卡、统计、CRUD 弹窗），视频批量指派（整行点选 + Shift 区间多选 + 三态全选）；工作台视频列表按 教师·课程 分组折叠
 - **🌐 三语国际化**：zh / en / ja 三语界面秒切，零页面刷新
 - **⚙️ 配置持久化**：所有设定（模型尺寸、推理设备、LLM 端点、提示词等）存储在 SQLite `config` 表中
 
@@ -57,8 +58,8 @@
 
 故意的。文件越少，LLM 要读的上下文就越短，注意力就越集中——这对 Vibe Coding 至关重要。所以你能看到：
 
-- 整个后端塞进了 [`main.py`](main.py)（~1600 行），一个文件搞定 API + 后台线程 + SSE
-- 整个前端塞进了 [`corpus.html`](corpus.html)（~2700 行），一个文件搞定工作台 + 看板 + 设置
+- 整个后端塞进了 [`main.py`](main.py)（~2400 行），一个文件搞定 API + 后台线程 + SSE
+- 整个前端塞进了 [`corpus.html`](corpus.html)（~3700 行），一个文件搞定工作台 + 教师档案 + 看板 + 设置
 - 测试直接照 Issue 一对一编号，干净利落
 
 ### 如果你想加新功能……
@@ -87,7 +88,8 @@
 ### 实体关系
 
 ```
-Video ──1:N──▶ ASR Sentence ──N:1──▶ Paragraph
+Teacher ──1:N──▶ Course ──1:N──▶ Video ──1:N──▶ ASR Sentence ──N:1──▶ Paragraph
+                          (course_id nullable → "unassigned")
 ```
 
 ### 视频状态机
@@ -148,17 +150,17 @@ python stop.py
 | LLM 聚合 | Ollama API → Qwen2.5-14B-Instruct（默认，可替换） |
 | Embedding | sentence-transformers（MiniLM / MPNet / BGE-M3 / E5 四选一） |
 | 实时通信 | SSE（Server-Sent Events） |
-| 测试 | pytest（18 个测试文件） |
-| 国际化 | zh / en / ja 三语 I18N 字典（~90 key） |
+| 测试 | pytest（19 个测试文件，260+ 用例） |
+| 国际化 | zh / en / ja 三语 I18N 字典（~180 key） |
 
 ---
 
-## 📡 API 端点（15 核心 + 3 静态页）
+## 📡 API 端点（28 核心 + 3 静态页）
 
 ### 视频
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/corpus/videos` | 视频列表（含 para_count / asr_count） |
+| GET | `/api/corpus/videos` | 视频列表（含 para_count / asr_count / 归属四字段） |
 | GET | `/api/corpus/detail/{id}` | 视频详情（段落→句子嵌套） |
 | POST | `/api/corpus/upload` | 上传 .mp4 → 202 |
 | POST | `/api/corpus/process/{id}` | 推入处理队列 → 202 |
@@ -168,13 +170,23 @@ python stop.py
 | DELETE | `/api/corpus/video/{id}` | 级联删除（DB + 磁盘） |
 | GET | `/api/corpus/video/{id}/file` | 视频流（HTTP Range / 206） |
 | PUT | `/api/corpus/save/{id}` | 全量保存段落编辑 |
+| PUT | `/api/corpus/videos/assign` | 批量指派视频到课程（`course_id: null` = 移回未分类） |
+
+### 教师与课程
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET / POST | `/api/corpus/teachers` | 教师列表（含课程/视频/段落/时长统计）/ 新建 |
+| PUT / DELETE | `/api/corpus/teachers/{id}` | 编辑 / 删除（课程一并删，视频只变未分类） |
+| GET / POST | `/api/corpus/courses` | 课程列表（`?teacher_id=` 过滤）/ 新建 |
+| PUT / DELETE | `/api/corpus/courses/{id}` | 编辑（可换教师）/ 删除（视频只变未分类） |
 
 ### 配置 & 实时日志
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/corpus/config` | 读取所有配置 |
 | PUT | `/api/corpus/config` | 批量更新配置（白名单校验） |
-| GET | `/api/stream/logs/corpus` | SSE 事件流 |
+| GET | `/api/corpus/config-defaults` | 配置默认值（db-viewer 的单一真相源） |
+| GET | `/api/stream/logs/corpus` | SSE 事件流（事件携带 `video_id`，进度按视频隔离） |
 
 ### 数据库管理 & 工具
 | 方法 | 路径 | 说明 |
@@ -204,7 +216,7 @@ python stop.py
 │   └── adr/
 │       └── 0001-llm-semantic-merge.md   # LLM 语义聚合决策
 ├── .scratch/corpus/issues/              # 18 个已完成 Issue
-├── test/                                # 18 个 pytest 测试
+├── test/                                # 19 个 pytest 测试文件
 ├── ../00-data/uploadvideo/              # 上传视频存储
 └── tmp/                                 # 临时 WAV 文件
 ```
@@ -242,7 +254,7 @@ python stop.py
 ## 🧪 测试
 
 ```bash
-pytest test/ -v      # 运行全部 18 个集成测试
+pytest test/ -v      # 运行全部 19 个测试文件（260+ 用例）
 ```
 
 | # | Issue | 覆盖内容 |
@@ -265,6 +277,7 @@ pytest test/ -v      # 运行全部 18 个集成测试
 | 16 | Save API | 全量保存 + FAB 按钮 |
 | 17 | Delete & Reprocess | 删除 + 重处理 |
 | 18 | Dashboard | 数据库看板 + 导出 |
+| 19 | Teacher & Course | 教师/课程 CRUD + 批量指派 + 级联规则 + 旧库升级回归 |
 
 ---
 
@@ -297,7 +310,7 @@ pytest test/ -v      # 运行全部 18 个集成测试
   <img src="https://img.shields.io/badge/frontend-Vanilla_JS-yellow" alt="Vanilla JS">
   <img src="https://img.shields.io/badge/ASR-WhisperX_|_Whisper-green" alt="WhisperX/Faster-Whisper">
   <img src="https://img.shields.io/badge/LLM-Ollama-orange" alt="Ollama">
-  <img src="https://img.shields.io/badge/test-18_pytest-f472b6" alt="18 tests">
+  <img src="https://img.shields.io/badge/test-19_pytest-f472b6" alt="19 tests">
 </p>
 
 <p align="center"><em>🤖 This README was also generated by an LLM — code is Vibe Coding, docs are no exception.</em></p>
@@ -312,7 +325,8 @@ pytest test/ -v      # 运行全部 18 个集成测试
 - **✏️ Dual-Pane Visual Editor**: Left pane — ASR sentences (click to seek video) · Right pane — paragraph cards (inline editing, sentence drag-and-drop, paragraph insert/delete)
 - **💾 Smart Drafts**: Auto-save edits to localStorage with 500ms debounce; one-click full-save to SQLite
 - **📊 Live Console**: SSE-powered real-time pipeline progress (FFmpeg → Whisper → LLM → Refinement → Commit), auto-reconnect on disconnect
-- **🌐 Trilingual I18N**: zh / en / ja UI switching with zero page refresh (~90 translation keys)
+- **👥 Teacher Profiles**: teacher → course → video attribution; a management page with course cards, stats, and CRUD dialogs; batch video assignment (row-click + Shift-range + tri-state select-all); workbench video list grouped by teacher · course with collapsible sections
+- **🌐 Trilingual I18N**: zh / en / ja UI switching with zero page refresh (~180 translation keys)
 - **⚙️ Persistent Config**: All settings (model size, device, LLM endpoint, prompts, etc.) stored in SQLite `config` table
 
 ---
@@ -329,8 +343,8 @@ The market has no shortage of ASR transcription tools, but I couldn't find one t
 
 On purpose. Fewer files = shorter context windows for the LLM = better attention span. That's critical for Vibe Coding. You'll notice:
 
-- The entire backend lives in [`main.py`](main.py) (~1600 lines) — one file for API routes + worker thread + SSE
-- The entire frontend lives in [`corpus.html`](corpus.html) (~2700 lines) — one file for the workbench + dashboard + settings
+- The entire backend lives in [`main.py`](main.py) (~2400 lines) — one file for API routes + worker thread + SSE
+- The entire frontend lives in [`corpus.html`](corpus.html) (~3700 lines) — one file for the workbench + teacher profiles + dashboard + settings
 - Tests map 1:1 to Issues by number — clean and simple
 
 ### Want to add a new feature?
@@ -359,7 +373,8 @@ When picking a model in Ollama, **stay away from "thinking" / reasoning models**
 ### Entity Relationship
 
 ```
-Video ──1:N──▶ ASR Sentence ──N:1──▶ Paragraph
+Teacher ──1:N──▶ Course ──1:N──▶ Video ──1:N──▶ ASR Sentence ──N:1──▶ Paragraph
+                          (course_id nullable → "unassigned")
 ```
 
 ### Video State Machine
@@ -420,17 +435,17 @@ Open `http://localhost:8000` after startup.
 | LLM Merge | Ollama API → Qwen2.5-14B-Instruct (default, swappable) |
 | Embedding | sentence-transformers (MiniLM / MPNet / BGE-M3 / E5, 4 choices) |
 | Real-time | SSE (Server-Sent Events) |
-| Testing | pytest (18 test files) |
-| I18N | zh / en / ja I18N dictionary (~90 keys) |
+| Testing | pytest (19 test files, 260+ cases) |
+| I18N | zh / en / ja I18N dictionary (~180 keys) |
 
 ---
 
-## 📡 API Endpoints (15 core + 3 static pages)
+## 📡 API Endpoints (28 core + 3 static pages)
 
 ### Videos
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/corpus/videos` | List videos (with para_count / asr_count) |
+| GET | `/api/corpus/videos` | List videos (with para_count / asr_count / attribution fields) |
 | GET | `/api/corpus/detail/{id}` | Video detail (paragraphs → sentences nested) |
 | POST | `/api/corpus/upload` | Upload .mp4 → 202 |
 | POST | `/api/corpus/process/{id}` | Push to processing queue → 202 |
@@ -440,13 +455,23 @@ Open `http://localhost:8000` after startup.
 | DELETE | `/api/corpus/video/{id}` | Cascade delete (DB rows + disk file) |
 | GET | `/api/corpus/video/{id}/file` | Video stream (HTTP Range / 206) |
 | PUT | `/api/corpus/save/{id}` | Full-save paragraph edit structure |
+| PUT | `/api/corpus/videos/assign` | Batch-assign videos to a course (`course_id: null` = unassign) |
+
+### Teachers & Courses
+| Method | Path | Description |
+|---|---|---|
+| GET / POST | `/api/corpus/teachers` | List teachers (with course/video/paragraph/duration stats) / create |
+| PUT / DELETE | `/api/corpus/teachers/{id}` | Update / delete (courses cascade, videos only become unassigned) |
+| GET / POST | `/api/corpus/courses` | List courses (`?teacher_id=` filter) / create |
+| PUT / DELETE | `/api/corpus/courses/{id}` | Update (re-parent allowed) / delete (videos only become unassigned) |
 
 ### Config & Live Logs
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/corpus/config` | Read all config |
 | PUT | `/api/corpus/config` | Batch UPSERT config (allowlist validation) |
-| GET | `/api/stream/logs/corpus` | SSE event stream |
+| GET | `/api/corpus/config-defaults` | Config defaults (single source of truth for db-viewer) |
+| GET | `/api/stream/logs/corpus` | SSE event stream (events carry `video_id`; per-video progress) |
 
 ### Database & Tools
 | Method | Path | Description |
@@ -476,7 +501,7 @@ Open `http://localhost:8000` after startup.
 │   └── adr/
 │       └── 0001-llm-semantic-merge.md   # ADR: LLM semantic merge
 ├── .scratch/corpus/issues/              # 18 completed issues
-├── test/                                # 18 pytest tests
+├── test/                                # 19 pytest test files
 ├── ../00-data/uploadvideo/              # Uploaded video storage
 └── tmp/                                 # Temporary WAV files (auto-cleaned)
 ```
@@ -514,7 +539,7 @@ All config editable via settings panel or API; persisted to SQLite.
 ## 🧪 Testing
 
 ```bash
-pytest test/ -v      # Run all 18 integration tests
+pytest test/ -v      # Run all 19 test files (260+ cases)
 ```
 
 | # | Issue | Coverage |
@@ -537,6 +562,7 @@ pytest test/ -v      # Run all 18 integration tests
 | 16 | Save API | Full save + FAB button |
 | 17 | Delete & Reprocess | Cascade delete + reset |
 | 18 | Dashboard | Database dashboard + export |
+| 19 | Teacher & Course | Attribution CRUD + batch assign + cascade rules + legacy-DB upgrade regression |
 
 ---
 
@@ -569,7 +595,7 @@ pytest test/ -v      # Run all 18 integration tests
   <img src="https://img.shields.io/badge/frontend-Vanilla_JS-yellow" alt="Vanilla JS">
   <img src="https://img.shields.io/badge/ASR-WhisperX_|_Whisper-green" alt="WhisperX/Faster-Whisper">
   <img src="https://img.shields.io/badge/LLM-Ollama-orange" alt="Ollama">
-  <img src="https://img.shields.io/badge/test-18_pytest-f472b6" alt="18 tests">
+  <img src="https://img.shields.io/badge/test-19_pytest-f472b6" alt="19 tests">
 </p>
 
 <p align="center"><em>🤖 この README も LLM が生成しました——コードが Vibe Coding なら、ドキュメントも例外ではありません。</em></p>
@@ -584,6 +610,7 @@ pytest test/ -v      # Run all 18 integration tests
 - **✏️ 分割ペイン編集**：左ペイン — ASR 文（クリックで動画シーク）· 右ペイン — 段落カード（インライン編集、文ドラッグ＆ドロップ、段落の挿入/削除）
 - **💾 スマート下書き**：500ms デバウンスで localStorage に自動保存、ワンクリックで SQLite に全保存
 - **📊 ライブコンソール**：SSE によるリアルタイムパイプライン進捗表示（FFmpeg → Whisper → LLM → 精緻化 → 保存）、切断時自動再接続
+- **👥 教員プロファイル管理**：教員 → 科目 → 動画の三層帰属。プロファイルページで一元管理（科目カード・統計・CRUD ダイアログ）、動画の一括割り当て（行クリック選択 + Shift 範囲選択 + 三状態全選択）、ワークベンチ動画リストは 教員·科目 でグループ折りたたみ表示
 - **🌐 三言語 i18n**：zh / en / ja インターフェース瞬間切替、ページリフレッシュ不要
 - **⚙️ 永続設定**：全設定（モデルサイズ、推論デバイス、LLM エンドポイント、プロンプト等）を SQLite `config` テーブルに保存
 
@@ -601,8 +628,8 @@ ASR 文字起こしツールは世の中に数多くありますが、**書き�
 
 意図的です。ファイルが少なければ、LLM が読むべきコンテキストが短くなり、注意力が高まります——これは Vibe Coding にとって非常に重要です。そのため：
 
-- バックエンド全体を [`main.py`](main.py)（約 1600 行）に集約——API ルート + ワーカースレッド + SSE を 1 ファイルで実現
-- フロントエンド全体を [`corpus.html`](corpus.html)（約 2700 行）に集約——ワークベンチ + ダッシュボード + 設定を 1 ファイルで実現
+- バックエンド全体を [`main.py`](main.py)（約 2400 行）に集約——API ルート + ワーカースレッド + SSE を 1 ファイルで実現
+- フロントエンド全体を [`corpus.html`](corpus.html)（約 3700 行）に集約——ワークベンチ + 教員プロファイル + ダッシュボード + 設定を 1 ファイルで実現
 - テストは Issue と 1:1 で番号対応——シンプルで明快
 
 ### 新機能を追加したい？
@@ -631,7 +658,8 @@ Ollama でモデルを選ぶ際は、**思考モデル（`deepseek-r1`、`qwq` �
 ### エンティティ関係
 
 ```
-Video ──1:N──▶ ASR Sentence ──N:1──▶ Paragraph
+Teacher ──1:N──▶ Course ──1:N──▶ Video ──1:N──▶ ASR Sentence ──N:1──▶ Paragraph
+                          (course_id nullable → "unassigned")
 ```
 
 ### 動画ステートマシン
@@ -688,36 +716,47 @@ python stop.py
 | バックエンド | FastAPI + Uvicorn（Python 3.10+） |
 | データベース | SQLite（WAL モード、FK 制約） |
 | フロントエンド | 単一ファイル HTML + Vanilla JS + CDN Tailwind CSS、ビルドステップなし |
-| ASR エンジン | Faster-Whisper（CUDA / CPU、tiny～large-v3） |
+| ASR エンジン | WhisperX + Faster-Whisper デュアルエンジン（CUDA / CPU、tiny～large-v3） |
 | LLM 統合 | Ollama API → Qwen2.5-14B-Instruct（デフォルト、変更可） |
-| Embedding 精緻化 | sentence-transformers `paraphrase-multilingual-MiniLM-L12-v2` |
+| Embedding | sentence-transformers（MiniLM / MPNet / BGE-M3 / E5 の 4 択） |
 | リアルタイム通信 | SSE（Server-Sent Events） |
-| テスト | pytest（18 テストファイル） |
-| 国際化 | zh / en / ja 三言語 I18N 辞書（約 90 キー） |
+| テスト | pytest（19 テストファイル、260+ ケース） |
+| 国際化 | zh / en / ja 三言語 I18N 辞書（約 180 キー） |
 
 ---
 
-## 📡 API エンドポイント（15 コア + 3 静的ページ）
+## 📡 API エンドポイント（28 コア + 3 静的ページ）
 
 ### 動画
 | メソッド | パス | 説明 |
 |---|---|---|
-| GET | `/api/corpus/videos` | 動画一覧（para_count / asr_count 付き） |
+| GET | `/api/corpus/videos` | 動画一覧（para_count / asr_count / 帰属 4 フィールド付き） |
 | GET | `/api/corpus/detail/{id}` | 動画詳細（段落→文のネスト構造） |
 | POST | `/api/corpus/upload` | .mp4 アップロード → 202 |
 | POST | `/api/corpus/process/{id}` | 処理キューに追加 → 202 |
 | POST | `/api/corpus/stop/{id}` | 処理中止 + pending にリセット |
 | POST | `/api/corpus/reprocess/{id}` | データクリア + リセット（自動入隊なし） |
+| POST | `/api/corpus/remerge/{id}` | 段落のみクリア、ASR 保持（再統合を自動開始） |
 | DELETE | `/api/corpus/video/{id}` | カスケード削除（DB 行 + ディスクファイル） |
 | GET | `/api/corpus/video/{id}/file` | 動画ストリーム（HTTP Range / 206） |
 | PUT | `/api/corpus/save/{id}` | 段落編集を全保存 |
+| PUT | `/api/corpus/videos/assign` | 動画を科目へ一括割り当て（`course_id: null` = 未分類へ） |
+
+### 教員と科目
+| メソッド | パス | 説明 |
+|---|---|---|
+| GET / POST | `/api/corpus/teachers` | 教員一覧（科目/動画/段落/時間の統計付き）/ 新規作成 |
+| PUT / DELETE | `/api/corpus/teachers/{id}` | 編集 / 削除（科目は連鎖削除、動画は未分類になるだけ） |
+| GET / POST | `/api/corpus/courses` | 科目一覧（`?teacher_id=` フィルタ）/ 新規作成 |
+| PUT / DELETE | `/api/corpus/courses/{id}` | 編集（教員変更可）/ 削除（動画は未分類になるだけ） |
 
 ### 設定 & ライブログ
 | メソッド | パス | 説明 |
 |---|---|---|
 | GET | `/api/corpus/config` | 全設定読み取り |
 | PUT | `/api/corpus/config` | 設定一括更新（許可リスト検証） |
-| GET | `/api/stream/logs/corpus` | SSE イベントストリーム |
+| GET | `/api/corpus/config-defaults` | 設定デフォルト値（db-viewer の単一情報源） |
+| GET | `/api/stream/logs/corpus` | SSE イベントストリーム（イベントは `video_id` 付き、進捗は動画単位） |
 
 ### データベース管理 & ツール
 | メソッド | パス | 説明 |
@@ -747,7 +786,7 @@ python stop.py
 │   └── adr/
 │       └── 0001-llm-semantic-merge.md   # ADR：LLM 意味統合
 ├── .scratch/corpus/issues/              # 18 完了イシュー
-├── test/                                # 18 pytest テスト
+├── test/                                # 19 pytest テストファイル
 ├── ../00-data/uploadvideo/              # アップロード動画ストレージ
 └── tmp/                                 # 一時 WAV ファイル（自動クリーンアップ）
 ```
@@ -785,7 +824,7 @@ python stop.py
 ## 🧪 テスト
 
 ```bash
-pytest test/ -v      # 全 18 統合テストを実行
+pytest test/ -v      # 全 19 テストファイルを実行（260+ ケース）
 ```
 
 | # | イシュー | カバレッジ |
@@ -808,6 +847,7 @@ pytest test/ -v      # 全 18 統合テストを実行
 | 16 | Save API | 全保存 + FAB ボタン |
 | 17 | Delete & Reprocess | カスケード削除 + リセット |
 | 18 | Dashboard | データベースダッシュボード + エクスポート |
+| 19 | Teacher & Course | 帰属 CRUD + 一括割り当て + 連鎖規則 + 旧 DB 移行回帰 |
 
 ---
 
