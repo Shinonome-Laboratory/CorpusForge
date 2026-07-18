@@ -235,6 +235,53 @@
 .paragraph-card:hover .delete-para-btn { opacity: 1; }
 .delete-para-btn:hover { background: #fef2f2; color: #ef4444; }
 
+/* ── Teacher profile page ── */
+.teacher-item {
+  transition: all 0.15s ease;
+  border-left: 2px solid transparent;
+  cursor: pointer;
+  padding: 8px 12px;
+}
+.teacher-item:hover { background: #f8fafc; }
+.teacher-item.active { background: #eef2ff; border-left-color: #6366f1; }
+
+/* Course card in the teacher detail pane */
+.course-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.course-card:hover { box-shadow: 0 4px 12px -2px rgba(0,0,0,.06); }
+.course-card.unassigned { border-style: dashed; background: #fafbfc; }
+.course-card .course-actions { opacity: 0; transition: opacity 0.15s ease; }
+.course-card:hover .course-actions { opacity: 1; }
+
+/* Video row inside a course card */
+.course-video-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 4px 8px; border-radius: 6px;
+  font-size: 11.5px; color: #334155;
+  transition: background 0.12s ease;
+}
+.course-video-row:hover { background: #f8fafc; }
+.course-video-row.selected { background: #eef2ff; }
+
+/* Stat chip */
+.stat-chip {
+  display: inline-flex; align-items: baseline; gap: 4px;
+  padding: 3px 9px; border-radius: 999px;
+  background: #f1f5f9; font-size: 10px; color: #64748b;
+}
+.stat-chip b { font-size: 12px; color: #334155; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Assignment action bar (slides up when videos are checked) */
+.assign-bar {
+  transform: translateY(120%);
+  transition: transform 0.22s cubic-bezier(.16,1,.3,1);
+}
+.assign-bar.visible { transform: translateY(0); }
+
 /* Empty paragraph placeholder */
 .paragraph-card-empty { border-style: dashed; border-color: #cbd5e1; background: #fafbfc; }
 .paragraph-card-empty:hover { border-color: #94a3b8; }
@@ -261,6 +308,7 @@
   <div class="flex-1"></div>
   <div class="flex items-center h-full">
     <div class="nav-tab active h-full flex items-center" data-page="workbench" data-i18n="tab_workbench">工作台</div>
+    <div class="nav-tab h-full flex items-center" data-page="teachers" data-i18n="tab_teachers">教师档案</div>
     <div class="nav-tab h-full flex items-center" data-page="dashboard" data-i18n="tab_dashboard">数据库看板</div>
     <div class="nav-tab h-full flex items-center" data-page="dbviewer" data-i18n="tab_dbviewer">DB Viewer</div>
     <div class="nav-tab h-full flex items-center" data-page="custom" data-i18n="tab_custom">扩展</div>
@@ -389,7 +437,10 @@
       <div class="flex-1 overflow-y-auto py-1" id="video-list">
         <!-- Dynamically populated by JS -->
       </div>
-      <div class="p-2 border-t border-gray-100 shrink-0">
+      <div class="p-2 border-t border-gray-100 shrink-0 space-y-1">
+        <div class="text-[9px] text-surface-400 uppercase tracking-wide" data-i18n="upload_attr_title">上传归属（可选）</div>
+        <select id="upload-teacher" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white"></select>
+        <select id="upload-course" class="w-full border border-gray-200 rounded-md px-2 py-1 text-[10px] bg-white mb-1"></select>
         <input type="file" id="video-upload-input" accept=".mp4" class="hidden" />
         <button id="video-upload-btn" class="w-full py-1.5 text-xs font-medium border-2 border-dashed border-gray-200 rounded-lg text-surface-400 hover:border-accent-300 hover:text-accent-500 transition-all hover:bg-accent-50/50">
           <span data-i18n="upload_btn">+ 上传视频</span>
@@ -616,6 +667,41 @@ ASR sentences:</textarea>
 </div>
 
 <!-- ═══════════════════════════════════════════════ -->
+<!-- PAGE: TEACHER PROFILES (hidden by default)     -->
+<!-- ═══════════════════════════════════════════════ -->
+<div id="page-teachers" class="flex-1 flex overflow-hidden" style="display:none;">
+
+  <!-- Left: teacher list (240px) -->
+  <aside class="w-[240px] bg-white border-r border-gray-100 shrink-0 flex flex-col overflow-hidden">
+    <div class="px-4 py-2.5 border-b border-gray-100 text-[10px] font-semibold text-surface-500 uppercase tracking-wider flex items-center justify-between shrink-0">
+      <span data-i18n="teacher_list_title">教师</span>
+      <span class="text-surface-300 text-[9px] font-normal" id="teacher-count">0</span>
+    </div>
+    <div class="flex-1 overflow-y-auto py-1" id="teacher-list"></div>
+    <div class="p-2 border-t border-gray-100 shrink-0">
+      <button id="teacher-new-btn" class="w-full py-1.5 text-xs font-medium border-2 border-dashed border-gray-200 rounded-lg text-surface-400 hover:border-accent-300 hover:text-accent-500 transition-all hover:bg-accent-50/50">
+        <span data-i18n="teacher_new">+ 新建教师</span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- Right: teacher detail -->
+  <div class="flex-1 flex flex-col overflow-hidden bg-surface-50 relative">
+    <div class="flex-1 overflow-y-auto p-5" id="teacher-detail">
+      <div class="text-center text-[11px] text-surface-400 py-16" data-i18n="teacher_select_hint">请选择一位教师</div>
+    </div>
+
+    <!-- Assignment action bar — slides up when videos are checked -->
+    <div class="assign-bar absolute bottom-0 left-0 right-0 bg-white border-t border-gray-200 px-4 py-2.5 flex items-center gap-3 shadow-[0_-4px_12px_-4px_rgba(0,0,0,.08)]" id="assign-bar">
+      <span class="text-[11px] text-surface-500 font-medium" id="assign-count">已选 0 个视频</span>
+      <span class="flex-1"></span>
+      <select id="assign-target" class="border border-gray-200 rounded-md px-2 py-1 text-[11px] bg-white max-w-[240px]"></select>
+      <button id="assign-confirm-btn" class="text-[11px] px-4 py-1.5 bg-accent-500 text-white rounded-md hover:bg-accent-600 transition-colors font-medium" data-i18n="assign_btn">指派</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════ -->
 <!-- PAGE: DB VIEWER (hidden by default)            -->
 <!-- ═══════════════════════════════════════════════ -->
 <div id="page-dbviewer" class="flex-1 flex flex-col overflow-hidden" style="display:none;">
@@ -779,6 +865,65 @@ const I18N = {
     // dynamic UI strings
     sim_tooltip: "余弦相似度 (与下一句)",
     model_manual_suffix: " (手动)",
+    // teacher profile page
+    tab_teachers: "教师档案",
+    teachers_title: "教师档案",
+    teacher_list_title: "教师",
+    teacher_new: "+ 新建教师",
+    teacher_none: "暂无教师",
+    teacher_select_hint: "请选择一位教师",
+    teacher_name: "姓名",
+    teacher_title_field: "职称",
+    teacher_affiliation: "所属",
+    teacher_email: "邮箱",
+    teacher_note: "备注",
+    teacher_form_new: "新建教师",
+    teacher_form_edit: "编辑教师",
+    teacher_name_required: "⚠ 姓名不能为空",
+    teacher_delete_confirm: "删除教师「{name}」？\n\n其 {c} 门课程将一并删除，{v} 个视频将变为未分类。\n视频文件与语料本身不会被删除。",
+    // course
+    course_list_title: "课程",
+    course_new: "+ 新建课程",
+    course_none: "该教师暂无课程",
+    course_name: "课程名",
+    course_semester: "学期",
+    course_note: "备注",
+    course_form_new: "新建课程",
+    course_form_edit: "编辑课程",
+    course_name_required: "⚠ 课程名不能为空",
+    course_delete_confirm: "删除课程「{name}」？\n\n其 {v} 个视频将变为未分类。\n视频文件与语料本身不会被删除。",
+    course_unassigned: "未分类",
+    course_no_videos: "该课程暂无视频",
+    // stats
+    stat_courses: "门课程",
+    stat_videos: "个视频",
+    stat_paragraphs: "个段落",
+    stat_duration: "总时长",
+    // assignment
+    assign_bar_selected: "已选 {n} 个视频",
+    assign_btn: "指派",
+    assign_none_selected: "⚠ 请先勾选视频",
+    assign_target_placeholder: "选择目标课程…",
+    assign_to_unassigned: "— 移出课程（未分类）—",
+    toast_assign_ok: "✓ 已指派 {n} 个视频",
+    toast_assign_fail: "⚠ 指派失败",
+    // upload attribution
+    upload_attr_title: "上传归属（可选）",
+    upload_attr_teacher: "教师",
+    upload_attr_course: "课程",
+    upload_attr_any: "— 未分类 —",
+    // teacher/course toasts
+    toast_teacher_saved: "✓ 教师已保存",
+    toast_teacher_deleted: "✓ 教师已删除",
+    toast_teacher_fail: "⚠ 教师操作失败",
+    toast_course_saved: "✓ 课程已保存",
+    toast_course_deleted: "✓ 课程已删除",
+    toast_course_fail: "⚠ 课程操作失败",
+    // generic form
+    form_save: "保存",
+    form_cancel: "取消",
+    form_edit: "编辑",
+    form_delete: "删除",
   },
   en: {
     brand: "Transcription Paragraph Editor",
@@ -909,6 +1054,65 @@ const I18N = {
     // dynamic UI strings
     sim_tooltip: "Cosine similarity (to next sentence)",
     model_manual_suffix: " (manual)",
+    // teacher profile page
+    tab_teachers: "Teachers",
+    teachers_title: "Teacher Profiles",
+    teacher_list_title: "Teachers",
+    teacher_new: "+ New Teacher",
+    teacher_none: "No teachers yet",
+    teacher_select_hint: "Select a teacher",
+    teacher_name: "Name",
+    teacher_title_field: "Title",
+    teacher_affiliation: "Affiliation",
+    teacher_email: "Email",
+    teacher_note: "Note",
+    teacher_form_new: "New Teacher",
+    teacher_form_edit: "Edit Teacher",
+    teacher_name_required: "⚠ Name cannot be empty",
+    teacher_delete_confirm: "Delete teacher \"{name}\"?\n\nIts {c} course(s) will also be deleted and {v} video(s) will become unassigned.\nVideo files and corpus data are NOT deleted.",
+    // course
+    course_list_title: "Courses",
+    course_new: "+ New Course",
+    course_none: "No courses for this teacher",
+    course_name: "Course name",
+    course_semester: "Semester",
+    course_note: "Note",
+    course_form_new: "New Course",
+    course_form_edit: "Edit Course",
+    course_name_required: "⚠ Course name cannot be empty",
+    course_delete_confirm: "Delete course \"{name}\"?\n\nIts {v} video(s) will become unassigned.\nVideo files and corpus data are NOT deleted.",
+    course_unassigned: "Unassigned",
+    course_no_videos: "No videos in this course",
+    // stats
+    stat_courses: "courses",
+    stat_videos: "videos",
+    stat_paragraphs: "paragraphs",
+    stat_duration: "total",
+    // assignment
+    assign_bar_selected: "{n} video(s) selected",
+    assign_btn: "Assign",
+    assign_none_selected: "⚠ Select videos first",
+    assign_target_placeholder: "Choose target course…",
+    assign_to_unassigned: "— Remove from course (unassigned) —",
+    toast_assign_ok: "✓ Assigned {n} video(s)",
+    toast_assign_fail: "⚠ Assignment failed",
+    // upload attribution
+    upload_attr_title: "Attribution (optional)",
+    upload_attr_teacher: "Teacher",
+    upload_attr_course: "Course",
+    upload_attr_any: "— Unassigned —",
+    // teacher/course toasts
+    toast_teacher_saved: "✓ Teacher saved",
+    toast_teacher_deleted: "✓ Teacher deleted",
+    toast_teacher_fail: "⚠ Teacher operation failed",
+    toast_course_saved: "✓ Course saved",
+    toast_course_deleted: "✓ Course deleted",
+    toast_course_fail: "⚠ Course operation failed",
+    // generic form
+    form_save: "Save",
+    form_cancel: "Cancel",
+    form_edit: "Edit",
+    form_delete: "Delete",
   },
   ja: {
     brand: "書き起こし段落エディタ",
@@ -1039,6 +1243,65 @@ const I18N = {
     // dynamic UI strings
     sim_tooltip: "コサイン類似度（次の文へ）",
     model_manual_suffix: "（手動）",
+    // teacher profile page
+    tab_teachers: "教員プロファイル",
+    teachers_title: "教員プロファイル",
+    teacher_list_title: "教員",
+    teacher_new: "＋ 教員を追加",
+    teacher_none: "教員がまだありません",
+    teacher_select_hint: "教員を選択してください",
+    teacher_name: "氏名",
+    teacher_title_field: "職位",
+    teacher_affiliation: "所属",
+    teacher_email: "メール",
+    teacher_note: "備考",
+    teacher_form_new: "教員を追加",
+    teacher_form_edit: "教員を編集",
+    teacher_name_required: "⚠ 氏名は必須です",
+    teacher_delete_confirm: "教員「{name}」を削除しますか？\n\n担当する {c} 件の科目も削除され、{v} 件の動画は未分類になります。\n動画ファイルとコーパスは削除されません。",
+    // course
+    course_list_title: "科目",
+    course_new: "＋ 科目を追加",
+    course_none: "この教員の科目はまだありません",
+    course_name: "科目名",
+    course_semester: "学期",
+    course_note: "備考",
+    course_form_new: "科目を追加",
+    course_form_edit: "科目を編集",
+    course_name_required: "⚠ 科目名は必須です",
+    course_delete_confirm: "科目「{name}」を削除しますか？\n\n{v} 件の動画は未分類になります。\n動画ファイルとコーパスは削除されません。",
+    course_unassigned: "未分類",
+    course_no_videos: "この科目の動画はまだありません",
+    // stats
+    stat_courses: "科目",
+    stat_videos: "動画",
+    stat_paragraphs: "段落",
+    stat_duration: "合計時間",
+    // assignment
+    assign_bar_selected: "{n} 件の動画を選択中",
+    assign_btn: "割り当て",
+    assign_none_selected: "⚠ 先に動画を選択してください",
+    assign_target_placeholder: "割り当て先の科目…",
+    assign_to_unassigned: "— 科目から外す（未分類）—",
+    toast_assign_ok: "✓ {n} 件の動画を割り当てました",
+    toast_assign_fail: "⚠ 割り当てに失敗しました",
+    // upload attribution
+    upload_attr_title: "アップロード先（任意）",
+    upload_attr_teacher: "教員",
+    upload_attr_course: "科目",
+    upload_attr_any: "— 未分類 —",
+    // teacher/course toasts
+    toast_teacher_saved: "✓ 教員を保存しました",
+    toast_teacher_deleted: "✓ 教員を削除しました",
+    toast_teacher_fail: "⚠ 教員の操作に失敗しました",
+    toast_course_saved: "✓ 科目を保存しました",
+    toast_course_deleted: "✓ 科目を削除しました",
+    toast_course_fail: "⚠ 科目の操作に失敗しました",
+    // generic form
+    form_save: "保存",
+    form_cancel: "キャンセル",
+    form_edit: "編集",
+    form_delete: "削除",
   }
 };
 
@@ -1141,6 +1404,12 @@ function refreshUI() {
       if (selItem) selItem.classList.add('active');
     }
   }
+  // 刷新教师档案页（列表 + 详情 + 指派条 + 上传归属下拉）
+  if (teacherList.length > 0) {
+    renderTeacherList();
+    renderTeacherDetail();
+    refreshUploadAttribution();
+  }
   // 控制台阶段标签（如果正在处理中）
   if (window._lastProgressPct > 0) {
     const pgStage = document.getElementById('console-stage-label');
@@ -1168,6 +1437,11 @@ function round2(v) {
 }
 
 // ═══ NAVIGATION: Page switching ════════════════
+// 页面 id 从 nav-tab 的 data-page 派生，新增页面只需加一个 tab + 一个
+// id="page-<name>" 的容器，无需再改这里。
+const PAGE_IDS = Array.from(document.querySelectorAll('.nav-tab'))
+  .map(t => t.dataset.page);
+
 document.querySelectorAll('.nav-tab').forEach(tab => {
   tab.addEventListener('click', function() {
     const page = this.dataset.page;
@@ -1175,12 +1449,14 @@ document.querySelectorAll('.nav-tab').forEach(tab => {
     document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
     this.classList.add('active');
     // Show page
-    document.getElementById('page-workbench').style.display = page === 'workbench' ? '' : 'none';
-    document.getElementById('page-dashboard').style.display = page === 'dashboard' ? '' : 'none';
-    document.getElementById('page-dbviewer').style.display = page === 'dbviewer' ? '' : 'none';
-    document.getElementById('page-custom').style.display = page === 'custom' ? '' : 'none';
+    PAGE_IDS.forEach(function(name) {
+      const el = document.getElementById('page-' + name);
+      if (el) el.style.display = (name === page) ? '' : 'none';
+    });
     // Hide FAB on non-workbench pages
     document.getElementById('save-btn').style.display = page === 'workbench' ? '' : 'none';
+    // Lazy-load each page's data on first visit
+    if (page === 'teachers') loadTeachers();
   });
 });
 
@@ -1407,10 +1683,20 @@ function renderWorkbenchVideoItem(video) {
       <button class="text-[9px] text-red-400 hover:text-red-600 hover:bg-red-50 rounded px-1 py-0.5 transition-colors shrink-0" data-action="delete" title="${tDel}">🗑</button>`;
   }
 
+  // 归属标签：教师 · 课程。未分类则不占位。
+  let attrHtml = '';
+  if (video.course_name) {
+    const attr = video.teacher_name
+      ? video.teacher_name + ' · ' + video.course_name
+      : video.course_name;
+    attrHtml = `<div class="text-[9px] text-accent-500 truncate leading-tight mt-0.5">${attr}</div>`;
+  }
+
   item.innerHTML = `<div class="flex items-center gap-1.5">
     <span class="status-dot ${statusClass}"></span>
     <div class="min-w-0 flex-1">
       <div class="text-[11.5px] font-medium text-surface-800 truncate leading-tight">${name}</div>
+      ${attrHtml}
       ${statusHtml}
     </div>
     ${buttonsHtml}
@@ -2100,11 +2386,17 @@ document.getElementById('video-upload-input').addEventListener('change', async f
   if (!file) return;
   var formData = new FormData();
   formData.append('file', file);
+  // 归属可选：未选课程时不带该字段，后端按未分类处理
+  var courseSel = document.getElementById('upload-course');
+  if (courseSel && courseSel.value) {
+    formData.append('course_id', courseSel.value);
+  }
   try {
     var resp = await fetch('/api/corpus/upload', { method: 'POST', body: formData });
     if (resp.ok) {
       showToast(t('toast_upload_success'));
       await loadWorkbenchVideos();
+      loadTeachers();   // 统计与「未分类」桶随之更新
     } else {
       var err = await resp.json();
       showToast('⚠ ' + (err.detail || t('toast_upload_fail')));
@@ -2440,6 +2732,594 @@ function downloadBlob(content, filename, mimeType) {
     });
   }
 })();
+
+// ═══════════════════════════════════════════════════════════════
+// TEACHER PROFILES — 教师 → 课程 → 视频
+// ═══════════════════════════════════════════════════════════════
+let teacherList = [];
+let courseList = [];
+let teacherVideoList = [];          // 全量视频，按 course_id 分组渲染
+let selectedTeacherId = null;
+const selectedVideoIds = new Set(); // 待指派的视频（跨课程卡片累积）
+
+// 时长格式化：秒 → "1h 23m" / "23m" / "45s"
+function formatDuration(sec) {
+  if (sec == null || isNaN(sec) || sec <= 0) return '0m';
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  if (h > 0) return h + 'h ' + m + 'm';
+  if (m > 0) return m + 'm';
+  return Math.floor(sec) + 's';
+}
+
+// 统一的 JSON 请求；失败时抛出带 detail 的 Error
+async function apiJSON(path, options) {
+  const resp = await fetch(path, options);
+  if (!resp.ok) {
+    let detail = resp.statusText;
+    try { const e = await resp.json(); detail = e.detail || detail; } catch (_) {}
+    throw new Error(detail);
+  }
+  return resp.status === 204 ? null : resp.json();
+}
+
+// ── 加载：教师 + 课程 + 视频三份数据 ──────────────────
+async function loadTeachers() {
+  try {
+    const [teachers, courses, videos] = await Promise.all([
+      apiJSON('/api/corpus/teachers'),
+      apiJSON('/api/corpus/courses'),
+      apiJSON('/api/corpus/videos')
+    ]);
+    teacherList = teachers;
+    courseList = courses;
+    teacherVideoList = videos;
+  } catch (e) {
+    showToast('⚠ ' + e.message);
+    return;
+  }
+  // 选中的教师若已被删除，回落到第一位
+  if (selectedTeacherId && !teacherList.some(t => t.id === selectedTeacherId)) {
+    selectedTeacherId = null;
+  }
+  if (!selectedTeacherId && teacherList.length > 0) {
+    selectedTeacherId = teacherList[0].id;
+  }
+  renderTeacherList();
+  renderTeacherDetail();
+  refreshUploadAttribution();
+}
+
+// ── 左栏：教师列表 ────────────────────────────────
+function renderTeacherList() {
+  const listEl = document.getElementById('teacher-list');
+  const countEl = document.getElementById('teacher-count');
+  countEl.textContent = teacherList.length;
+  listEl.innerHTML = '';
+
+  if (teacherList.length === 0) {
+    listEl.appendChild(createEmptyMsg(t('teacher_none')));
+    return;
+  }
+
+  teacherList.forEach(function(tc) {
+    const item = document.createElement('div');
+    item.className = 'teacher-item' + (tc.id === selectedTeacherId ? ' active' : '');
+    item.setAttribute('data-teacher-id', tc.id);
+
+    const nameLine = document.createElement('div');
+    nameLine.className = 'text-[12px] font-medium text-surface-800 truncate leading-tight';
+    nameLine.textContent = tc.name + (tc.title ? ' ' + tc.title : '');
+
+    const metaLine = document.createElement('div');
+    metaLine.className = 'text-[9px] text-surface-400 mt-0.5 truncate';
+    metaLine.textContent = tc.course_count + ' ' + t('stat_courses') +
+                           ' · ' + tc.video_count + ' ' + t('stat_videos');
+
+    item.appendChild(nameLine);
+    item.appendChild(metaLine);
+    item.addEventListener('click', function() {
+      selectedTeacherId = tc.id;
+      selectedVideoIds.clear();
+      renderTeacherList();
+      renderTeacherDetail();
+    });
+    listEl.appendChild(item);
+  });
+}
+
+// ── 右栏：教师详情（头部 + 统计 + 课程卡 + 未分类卡）──
+function renderTeacherDetail() {
+  const box = document.getElementById('teacher-detail');
+  box.innerHTML = '';
+
+  const teacher = teacherList.find(x => x.id === selectedTeacherId);
+  if (!teacher) {
+    box.appendChild(createEmptyMsg(t('teacher_select_hint')));
+    syncAssignBar();
+    return;
+  }
+
+  // ── Header ──
+  const header = document.createElement('div');
+  header.className = 'mb-4';
+
+  const titleRow = document.createElement('div');
+  titleRow.className = 'flex items-center gap-3 mb-2';
+
+  const nameEl = document.createElement('h2');
+  nameEl.className = 'text-[17px] font-semibold text-surface-800';
+  nameEl.textContent = teacher.name + (teacher.title ? '  ' + teacher.title : '');
+  titleRow.appendChild(nameEl);
+  titleRow.appendChild(Object.assign(document.createElement('span'), { className: 'flex-1' }));
+
+  const editBtn = document.createElement('button');
+  editBtn.className = 'text-[10px] px-2.5 py-1 border border-gray-200 rounded-md text-surface-500 hover:bg-gray-50 transition-colors';
+  editBtn.textContent = t('form_edit');
+  editBtn.addEventListener('click', () => openTeacherModal(teacher));
+
+  const delBtn = document.createElement('button');
+  delBtn.className = 'text-[10px] px-2.5 py-1 border border-red-100 rounded-md text-red-500 hover:bg-red-50 transition-colors';
+  delBtn.textContent = t('form_delete');
+  delBtn.addEventListener('click', () => confirmDeleteTeacher(teacher));
+
+  titleRow.appendChild(editBtn);
+  titleRow.appendChild(delBtn);
+  header.appendChild(titleRow);
+
+  const subParts = [teacher.affiliation, teacher.email].filter(Boolean);
+  if (subParts.length) {
+    const sub = document.createElement('div');
+    sub.className = 'text-[11px] text-surface-400 mb-2';
+    sub.textContent = subParts.join(' · ');
+    header.appendChild(sub);
+  }
+  if (teacher.note) {
+    const note = document.createElement('div');
+    note.className = 'text-[11px] text-surface-500 mb-2 whitespace-pre-wrap';
+    note.textContent = teacher.note;
+    header.appendChild(note);
+  }
+
+  // ── Stats chips ──
+  const stats = document.createElement('div');
+  stats.className = 'flex items-center gap-2 flex-wrap';
+  [
+    [teacher.course_count, t('stat_courses')],
+    [teacher.video_count, t('stat_videos')],
+    [teacher.para_count, t('stat_paragraphs')],
+    [formatDuration(teacher.total_duration), t('stat_duration')]
+  ].forEach(function(pair) {
+    const chip = document.createElement('span');
+    chip.className = 'stat-chip';
+    const b = document.createElement('b');
+    b.textContent = pair[0];
+    chip.appendChild(b);
+    chip.appendChild(document.createTextNode(pair[1]));
+    stats.appendChild(chip);
+  });
+  header.appendChild(stats);
+  box.appendChild(header);
+
+  // ── Courses section header ──
+  const secHead = document.createElement('div');
+  secHead.className = 'flex items-center gap-2 mt-5 mb-2';
+  const secTitle = document.createElement('span');
+  secTitle.className = 'text-[10px] font-semibold text-surface-500 uppercase tracking-wider';
+  secTitle.textContent = t('course_list_title');
+  const newCourseBtn = document.createElement('button');
+  newCourseBtn.className = 'text-[10px] px-2 py-0.5 bg-accent-50 text-accent-600 rounded hover:bg-accent-100 transition-colors font-medium';
+  newCourseBtn.textContent = t('course_new');
+  newCourseBtn.addEventListener('click', () => openCourseModal(teacher.id, null));
+  secHead.appendChild(secTitle);
+  secHead.appendChild(Object.assign(document.createElement('span'), { className: 'flex-1' }));
+  secHead.appendChild(newCourseBtn);
+  box.appendChild(secHead);
+
+  // ── Course cards ──
+  const myCourses = courseList.filter(c => c.teacher_id === teacher.id);
+  const wrap = document.createElement('div');
+  wrap.className = 'space-y-2.5';
+  if (myCourses.length === 0) {
+    wrap.appendChild(createEmptyMsg(t('course_none')));
+  } else {
+    myCourses.forEach(c => wrap.appendChild(renderCourseCard(c)));
+  }
+  box.appendChild(wrap);
+
+  // ── Unassigned bucket (shown to every teacher — it's global) ──
+  const unassigned = teacherVideoList.filter(v => v.course_id == null);
+  if (unassigned.length > 0) {
+    const uWrap = document.createElement('div');
+    uWrap.className = 'mt-5';
+    uWrap.appendChild(renderCourseCard(null, unassigned));
+    box.appendChild(uWrap);
+  }
+
+  // 底部留白，避免最后一张卡被指派条挡住
+  box.appendChild(Object.assign(document.createElement('div'), { style: 'height:56px' }));
+  syncAssignBar();
+}
+
+// ── 单张课程卡（course=null 表示「未分类」桶）─────────
+function renderCourseCard(course, presetVideos) {
+  const card = document.createElement('div');
+  card.className = 'course-card p-3' + (course ? '' : ' unassigned');
+
+  const head = document.createElement('div');
+  head.className = 'flex items-center gap-2 mb-2';
+
+  const title = document.createElement('span');
+  title.className = 'text-[12.5px] font-medium text-surface-800';
+  title.textContent = course ? course.name : t('course_unassigned');
+  head.appendChild(title);
+
+  if (course && course.semester) {
+    const sem = document.createElement('span');
+    sem.className = 'text-[9px] px-1.5 py-0.5 bg-surface-100 text-surface-500 rounded';
+    sem.textContent = course.semester;
+    head.appendChild(sem);
+  }
+
+  head.appendChild(Object.assign(document.createElement('span'), { className: 'flex-1' }));
+
+  const videos = presetVideos ||
+    (course ? teacherVideoList.filter(v => v.course_id === course.id) : []);
+
+  const meta = document.createElement('span');
+  meta.className = 'text-[9px] text-surface-400 tabular-nums';
+  if (course) {
+    meta.textContent = videos.length + ' ' + t('stat_videos') +
+      ' · ' + course.para_count + ' ' + t('stat_paragraphs') +
+      ' · ' + formatDuration(course.total_duration);
+  } else {
+    meta.textContent = videos.length + ' ' + t('stat_videos');
+  }
+  head.appendChild(meta);
+
+  if (course) {
+    const actions = document.createElement('span');
+    actions.className = 'course-actions flex items-center gap-1 ml-1';
+    const cEdit = document.createElement('button');
+    cEdit.className = 'text-[10px] px-1.5 py-0.5 text-surface-400 hover:text-surface-700 hover:bg-gray-100 rounded transition-colors';
+    cEdit.textContent = t('form_edit');
+    cEdit.addEventListener('click', () => openCourseModal(course.teacher_id, course));
+    const cDel = document.createElement('button');
+    cDel.className = 'text-[10px] px-1.5 py-0.5 text-red-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors';
+    cDel.textContent = t('form_delete');
+    cDel.addEventListener('click', () => confirmDeleteCourse(course));
+    actions.appendChild(cEdit);
+    actions.appendChild(cDel);
+    head.appendChild(actions);
+  }
+
+  card.appendChild(head);
+
+  // ── Video rows ──
+  if (videos.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'text-[10px] text-surface-300 italic px-1 py-1';
+    empty.textContent = t('course_no_videos');
+    card.appendChild(empty);
+    return card;
+  }
+
+  const rows = document.createElement('div');
+  rows.className = 'space-y-0.5';
+  videos.forEach(function(v) {
+    const row = document.createElement('div');
+    row.className = 'course-video-row' + (selectedVideoIds.has(v.id) ? ' selected' : '');
+
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.className = 'w-3 h-3 accent-accent-500 shrink-0';
+    cb.checked = selectedVideoIds.has(v.id);
+    cb.addEventListener('change', function() {
+      if (cb.checked) selectedVideoIds.add(v.id);
+      else selectedVideoIds.delete(v.id);
+      row.classList.toggle('selected', cb.checked);
+      syncAssignBar();
+    });
+
+    const dot = document.createElement('span');
+    dot.className = 'status-dot ' + (['done','processing','pending','failed'].includes(v.status) ? v.status : 'pending');
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'flex-1 min-w-0 truncate';
+    nameEl.textContent = v.name;
+
+    const stat = document.createElement('span');
+    stat.className = 'text-[9px] text-surface-400 shrink-0 tabular-nums';
+    stat.textContent = (v.para_count || 0) + ' ' + t('word_paragraphs') +
+                       ' · ' + formatDuration(v.duration);
+
+    row.appendChild(cb);
+    row.appendChild(dot);
+    row.appendChild(nameEl);
+    row.appendChild(stat);
+    rows.appendChild(row);
+  });
+  card.appendChild(rows);
+  return card;
+}
+
+// ── 指派条：显隐 + 目标课程下拉 ────────────────────
+function syncAssignBar() {
+  const bar = document.getElementById('assign-bar');
+  const countEl = document.getElementById('assign-count');
+  const target = document.getElementById('assign-target');
+  if (!bar) return;
+
+  bar.classList.toggle('visible', selectedVideoIds.size > 0);
+  countEl.textContent = t('assign_bar_selected', { n: selectedVideoIds.size });
+
+  // 重建目标下拉，保留当前选择
+  const prev = target.value;
+  target.innerHTML = '';
+  const optNone = document.createElement('option');
+  optNone.value = '';
+  optNone.textContent = t('assign_to_unassigned');
+  target.appendChild(optNone);
+  courseList.forEach(function(c) {
+    const opt = document.createElement('option');
+    opt.value = String(c.id);
+    opt.textContent = c.teacher_name + ' · ' + c.name;
+    target.appendChild(opt);
+  });
+  if (prev) target.value = prev;
+}
+
+async function applyAssignment() {
+  if (selectedVideoIds.size === 0) {
+    showToast(t('assign_none_selected'));
+    return;
+  }
+  const raw = document.getElementById('assign-target').value;
+  const courseId = raw === '' ? null : parseInt(raw, 10);
+  try {
+    const res = await apiJSON('/api/corpus/videos/assign', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        video_ids: Array.from(selectedVideoIds),
+        course_id: courseId
+      })
+    });
+    showToast(t('toast_assign_ok', { n: res.assigned }));
+    selectedVideoIds.clear();
+    await loadTeachers();
+    // 工作台的视频列表也要跟着更新归属标签
+    loadWorkbenchVideos();
+  } catch (e) {
+    showToast('⚠ ' + (e.message || t('toast_assign_fail')));
+  }
+}
+
+// ── 通用表单弹窗 ──────────────────────────────────
+// fields: [{ key, label, value, required }]  → onSave(valuesObject)
+function openFormModal(title, fields, onSave) {
+  const modal = document.createElement('div');
+  modal.className = 'fixed inset-0 z-50 flex items-center justify-center';
+  modal.style.background = 'rgba(0,0,0,.4)';
+
+  const panel = document.createElement('div');
+  panel.className = 'bg-white rounded-xl shadow-2xl p-5 mx-4';
+  panel.style.width = '440px';
+
+  const head = document.createElement('div');
+  head.className = 'flex items-center justify-between mb-3';
+  const h = document.createElement('span');
+  h.className = 'font-semibold text-surface-700 text-sm';
+  h.textContent = title;
+  const x = document.createElement('button');
+  x.className = 'text-surface-400 hover:text-surface-600 text-lg leading-none';
+  x.innerHTML = '&times;';
+  head.appendChild(h);
+  head.appendChild(x);
+  panel.appendChild(head);
+
+  const inputs = {};
+  fields.forEach(function(f) {
+    const label = document.createElement('label');
+    label.className = 'block text-[10px] text-surface-400 mb-0.5 mt-2';
+    label.textContent = f.label + (f.required ? ' *' : '');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'w-full border border-gray-200 rounded-lg px-3 py-1.5 text-[12px] bg-white';
+    input.value = f.value || '';
+    inputs[f.key] = input;
+    panel.appendChild(label);
+    panel.appendChild(input);
+  });
+
+  const foot = document.createElement('div');
+  foot.className = 'flex justify-end gap-2 mt-4';
+  const cancel = document.createElement('button');
+  cancel.className = 'text-xs px-4 py-1.5 border border-gray-200 rounded-lg text-surface-500 hover:bg-gray-50 transition-colors';
+  cancel.textContent = t('form_cancel');
+  const save = document.createElement('button');
+  save.className = 'text-xs px-4 py-1.5 bg-accent-500 text-white rounded-lg hover:bg-accent-600 transition-colors font-medium';
+  save.textContent = t('form_save');
+  foot.appendChild(cancel);
+  foot.appendChild(save);
+  panel.appendChild(foot);
+  modal.appendChild(panel);
+  document.body.appendChild(modal);
+
+  const firstInput = inputs[fields[0].key];
+  if (firstInput) firstInput.focus();
+
+  function close() { modal.remove(); }
+  x.addEventListener('click', close);
+  cancel.addEventListener('click', close);
+  modal.addEventListener('click', e => { if (e.target === modal) close(); });
+
+  async function submit() {
+    const values = {};
+    Object.keys(inputs).forEach(k => { values[k] = inputs[k].value.trim(); });
+    save.disabled = true;
+    const kept = await onSave(values);
+    save.disabled = false;
+    if (kept !== false) close();
+  }
+  save.addEventListener('click', submit);
+  panel.addEventListener('keydown', function(e) {
+    if (e.key === 'Enter') { e.preventDefault(); submit(); }
+    if (e.key === 'Escape') close();
+  });
+}
+
+// ── 教师：新建 / 编辑 / 删除 ──────────────────────
+function openTeacherModal(teacher) {
+  const isEdit = !!teacher;
+  openFormModal(
+    isEdit ? t('teacher_form_edit') : t('teacher_form_new'),
+    [
+      { key: 'name',        label: t('teacher_name'),        value: isEdit ? teacher.name : '',        required: true },
+      { key: 'title',       label: t('teacher_title_field'), value: isEdit ? teacher.title : '' },
+      { key: 'affiliation', label: t('teacher_affiliation'), value: isEdit ? teacher.affiliation : '' },
+      { key: 'email',       label: t('teacher_email'),       value: isEdit ? teacher.email : '' },
+      { key: 'note',        label: t('teacher_note'),        value: isEdit ? teacher.note : '' }
+    ],
+    async function(values) {
+      if (!values.name) { showToast(t('teacher_name_required')); return false; }
+      try {
+        const saved = await apiJSON(
+          isEdit ? '/api/corpus/teachers/' + teacher.id : '/api/corpus/teachers',
+          {
+            method: isEdit ? 'PUT' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(values)
+          }
+        );
+        if (!isEdit) selectedTeacherId = saved.id;
+        showToast(t('toast_teacher_saved'));
+        await loadTeachers();
+      } catch (e) {
+        showToast('⚠ ' + (e.message || t('toast_teacher_fail')));
+        return false;
+      }
+    }
+  );
+}
+
+async function confirmDeleteTeacher(teacher) {
+  const msg = t('teacher_delete_confirm', {
+    name: teacher.name, c: teacher.course_count, v: teacher.video_count
+  });
+  if (!window.confirm(msg)) return;
+  try {
+    await apiJSON('/api/corpus/teachers/' + teacher.id, { method: 'DELETE' });
+    showToast(t('toast_teacher_deleted'));
+    selectedTeacherId = null;
+    selectedVideoIds.clear();
+    await loadTeachers();
+    loadWorkbenchVideos();
+  } catch (e) {
+    showToast('⚠ ' + (e.message || t('toast_teacher_fail')));
+  }
+}
+
+// ── 课程：新建 / 编辑 / 删除 ──────────────────────
+function openCourseModal(teacherId, course) {
+  const isEdit = !!course;
+  openFormModal(
+    isEdit ? t('course_form_edit') : t('course_form_new'),
+    [
+      { key: 'name',     label: t('course_name'),     value: isEdit ? course.name : '', required: true },
+      { key: 'semester', label: t('course_semester'), value: isEdit ? course.semester : '' },
+      { key: 'note',     label: t('course_note'),     value: isEdit ? course.note : '' }
+    ],
+    async function(values) {
+      if (!values.name) { showToast(t('course_name_required')); return false; }
+      try {
+        await apiJSON(
+          isEdit ? '/api/corpus/courses/' + course.id : '/api/corpus/courses',
+          {
+            method: isEdit ? 'PUT' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(Object.assign({ teacher_id: teacherId }, values))
+          }
+        );
+        showToast(t('toast_course_saved'));
+        await loadTeachers();
+      } catch (e) {
+        showToast('⚠ ' + (e.message || t('toast_course_fail')));
+        return false;
+      }
+    }
+  );
+}
+
+async function confirmDeleteCourse(course) {
+  const msg = t('course_delete_confirm', { name: course.name, v: course.video_count });
+  if (!window.confirm(msg)) return;
+  try {
+    await apiJSON('/api/corpus/courses/' + course.id, { method: 'DELETE' });
+    showToast(t('toast_course_deleted'));
+    selectedVideoIds.clear();
+    await loadTeachers();
+    loadWorkbenchVideos();
+  } catch (e) {
+    showToast('⚠ ' + (e.message || t('toast_course_fail')));
+  }
+}
+
+// ── 上传归属下拉（工作台侧栏）──────────────────────
+function refreshUploadAttribution() {
+  const tSel = document.getElementById('upload-teacher');
+  const cSel = document.getElementById('upload-course');
+  if (!tSel || !cSel) return;
+
+  const prevTeacher = tSel.value;
+  tSel.innerHTML = '';
+  const anyT = document.createElement('option');
+  anyT.value = '';
+  anyT.textContent = t('upload_attr_any');
+  tSel.appendChild(anyT);
+  teacherList.forEach(function(tc) {
+    const o = document.createElement('option');
+    o.value = String(tc.id);
+    o.textContent = tc.name;
+    tSel.appendChild(o);
+  });
+  if (prevTeacher) tSel.value = prevTeacher;
+
+  syncUploadCourseOptions();
+}
+
+function syncUploadCourseOptions() {
+  const tSel = document.getElementById('upload-teacher');
+  const cSel = document.getElementById('upload-course');
+  if (!tSel || !cSel) return;
+  const prev = cSel.value;
+  cSel.innerHTML = '';
+  const anyC = document.createElement('option');
+  anyC.value = '';
+  anyC.textContent = t('upload_attr_any');
+  cSel.appendChild(anyC);
+  const teacherId = tSel.value ? parseInt(tSel.value, 10) : null;
+  courseList
+    .filter(c => teacherId == null || c.teacher_id === teacherId)
+    .forEach(function(c) {
+      const o = document.createElement('option');
+      o.value = String(c.id);
+      o.textContent = teacherId == null ? (c.teacher_name + ' · ' + c.name) : c.name;
+      cSel.appendChild(o);
+    });
+  if (prev) cSel.value = prev;
+}
+
+// ── 事件绑定 ──────────────────────────────────────
+document.getElementById('teacher-new-btn')
+  .addEventListener('click', () => openTeacherModal(null));
+document.getElementById('assign-confirm-btn')
+  .addEventListener('click', applyAssignment);
+document.getElementById('upload-teacher')
+  .addEventListener('change', syncUploadCourseOptions);
+
+// 首屏就拉一次，让上传归属下拉可用（不必先切到教师档案页）
+loadTeachers();
 
 // ═══ SETTINGS: Sidebar toggle ════════════════════
 document.getElementById('sidebar-settings-toggle').addEventListener('click', function() {

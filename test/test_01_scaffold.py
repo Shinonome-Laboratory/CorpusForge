@@ -57,17 +57,20 @@ def test_app_starts(client):
 
 
 # ---------------------------------------------------------------------------
-# Test: SQLite database auto-created with 4 correct tables
+# Test: SQLite database auto-created with the expected tables
 # ---------------------------------------------------------------------------
 
 EXPECTED_TABLES = {
     "videos": {"id", "name", "path", "duration", "file_size", "status",
-               "error_message", "uploaded_at"},
+               "error_message", "uploaded_at", "course_id"},
     "config": {"key", "value"},
     "asr_sentences": {"id", "video_id", "paragraph_id", "sentence_index",
                       "start_time", "end_time", "text", "gap_similarity"},
     "corpus_paragraphs": {"id", "video_id", "paragraph_index",
                           "start_time", "end_time", "text"},
+    "teachers": {"id", "name", "title", "affiliation", "email", "note",
+                 "created_at"},
+    "courses": {"id", "teacher_id", "name", "semester", "note", "created_at"},
 }
 
 
@@ -79,7 +82,7 @@ def test_db_file_created(client):
 
 
 def test_all_four_tables_exist(client):
-    """The database contains exactly the four expected tables."""
+    """The database contains every expected table."""
     _ = client.get("/")
     conn = sqlite3.connect(str(DB_PATH))
     cursor = conn.execute(

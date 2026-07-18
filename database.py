@@ -54,6 +54,28 @@ CONFIG_DEFAULTS = [
 ]
 
 SCHEMA_SQL = """
+-- 教师：语料的授课者。一位教师开设 N 门课程。
+CREATE TABLE IF NOT EXISTS teachers (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL,
+    title           TEXT,
+    affiliation     TEXT,
+    email           TEXT,
+    note            TEXT,
+    created_at      TEXT    NOT NULL
+);
+
+-- 课程：一门课属于一位教师，包含 N 个视频。
+CREATE TABLE IF NOT EXISTS courses (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    teacher_id      INTEGER NOT NULL,
+    name            TEXT    NOT NULL,
+    semester        TEXT,
+    note            TEXT,
+    created_at      TEXT    NOT NULL,
+    FOREIGN KEY (teacher_id) REFERENCES teachers(id)
+);
+
 CREATE TABLE IF NOT EXISTS videos (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     name            TEXT    NOT NULL,
@@ -62,7 +84,10 @@ CREATE TABLE IF NOT EXISTS videos (
     file_size       INTEGER,
     status          TEXT    NOT NULL DEFAULT 'pending',
     error_message   TEXT,
-    uploaded_at     TEXT    NOT NULL
+    uploaded_at     TEXT    NOT NULL,
+    -- NULL = 未分类（视频尚未指派到任何课程）
+    course_id       INTEGER,
+    FOREIGN KEY (course_id) REFERENCES courses(id)
 );
 
 CREATE TABLE IF NOT EXISTS config (
@@ -94,6 +119,21 @@ CREATE TABLE IF NOT EXISTS corpus_paragraphs (
 );
 """
 
+# 增量迁移：(表, 列, 类型定义)。对已存在的库补列，幂等。
+# 注意：带 REFERENCES 的列必须允许 NULL 默认值，SQLite 才接受 ADD COLUMN。
+_COLUMN_MIGRATIONS = [
+    ("asr_sentences", "gap_similarity", "REAL"),
+    ("videos", "course_id", "INTEGER REFERENCES courses(id)"),
+]
+
+# 索引必须在列迁移之后建 —— 对已存在的旧库，CREATE TABLE IF NOT EXISTS 是空操作，
+# videos.course_id 要等 _COLUMN_MIGRATIONS 补上才存在。若把索引写进 SCHEMA_SQL，
+# 升级已有库时会抛 "no such column: course_id"。
+INDEX_SQL = """
+CREATE INDEX IF NOT EXISTS idx_courses_teacher ON courses(teacher_id);
+CREATE INDEX IF NOT EXISTS idx_videos_course   ON videos(course_id);
+"""
+
 
 def get_db(db_path: str) -> sqlite3.Connection:
     """Return a read-write connection with FK and WAL pragmas set."""
@@ -111,11 +151,15 @@ def init_db(db_path: str) -> None:
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(SCHEMA_SQL)
-    # Migration: add gap_similarity column to existing asr_sentences tables
-    try:
-        conn.execute("ALTER TABLE asr_sentences ADD COLUMN gap_similarity REAL")
-    except sqlite3.OperationalError:
-        pass  # column already exists
+    # 增量迁移：为已存在的旧库补列（新建库已由 SCHEMA_SQL 带上，此处 ALTER 会
+    # 因 "duplicate column name" 抛 OperationalError，忽略即可）。
+    for table, column, coltype in _COLUMN_MIGRATIONS:
+        try:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {coltype}")
+        except sqlite3.OperationalError:
+            pass  # 列已存在
+    # 索引依赖上面补出来的列，必须放在迁移之后。
+    conn.executescript(INDEX_SQL)
     conn.executemany(
         "INSERT OR IGNORE INTO config (key, value) VALUES (?, ?)",
         CONFIG_DEFAULTS,

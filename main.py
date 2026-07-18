@@ -30,7 +30,7 @@ except ImportError:
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 
 import mimetypes
@@ -1480,11 +1480,17 @@ async def get_videos():
     rows = conn.execute(
         """SELECT v.id, v.name, v.path, v.duration, v.file_size,
                   v.status, v.error_message, v.uploaded_at,
+                  v.course_id,
+                  c.name       AS course_name,
+                  c.teacher_id AS teacher_id,
+                  t.name       AS teacher_name,
                   (SELECT COUNT(*) FROM corpus_paragraphs
                    WHERE video_id = v.id) AS para_count,
                   (SELECT COUNT(*) FROM asr_sentences
                    WHERE video_id = v.id) AS asr_count
            FROM videos v
+           LEFT JOIN courses  c ON c.id = v.course_id
+           LEFT JOIN teachers t ON t.id = c.teacher_id
            ORDER BY v.uploaded_at DESC"""
     ).fetchall()
     conn.close()
@@ -1500,6 +1506,11 @@ async def get_videos():
             "uploaded_at": row["uploaded_at"],
             "para_count": row["para_count"],
             "asr_count": row["asr_count"],
+            # 归属：course_id 为 NULL 表示未分类，此时三个名字字段一并为 None
+            "course_id": row["course_id"],
+            "course_name": row["course_name"],
+            "teacher_id": row["teacher_id"],
+            "teacher_name": row["teacher_name"],
         }
         for row in rows
     ]
@@ -1535,7 +1546,10 @@ async def put_config(payload: dict[str, str]):
 
 
 @app.post("/api/corpus/upload")
-async def upload_video(file: UploadFile = File(...)):
+async def upload_video(
+    file: UploadFile = File(...),
+    course_id: str | None = Form(default=None),
+):
     """Receive an .mp4 video, save to disk, and register in the database.
 
     Returns 202 Accepted with {video_id} on success.
@@ -1592,15 +1606,31 @@ async def upload_video(file: UploadFile = File(...)):
 
     file_size = dest_path.stat().st_size
 
+    # --- Resolve optional course attribution --------------------------------
+    # The form field arrives as a string; blank / "null" both mean unassigned.
+    # An unknown course_id is downgraded to unassigned rather than failing the
+    # upload — the file is already on disk and losing it would be worse.
+    resolved_course_id: int | None = None
+    if course_id not in (None, "", "null"):
+        try:
+            candidate = int(course_id)
+        except (TypeError, ValueError):
+            candidate = None
+        if candidate is not None and conn.execute(
+            "SELECT id FROM courses WHERE id=?", (candidate,)
+        ).fetchone() is not None:
+            resolved_course_id = candidate
+
     # --- Insert into videos table -------------------------------------------
     uploaded_at = datetime.now(timezone.utc).isoformat()
     # Path stored relative to PROJECT_ROOT so test assertions work
     rel_path = str(dest_path.relative_to(PROJECT_ROOT)).replace(os.sep, "/")
     cursor = conn.execute(
         """INSERT INTO videos (name, path, duration, file_size, status,
-           error_message, uploaded_at)
-           VALUES (?, ?, ?, ?, 'pending', NULL, ?)""",
-        (file.filename, rel_path, duration, file_size, uploaded_at),
+           error_message, uploaded_at, course_id)
+           VALUES (?, ?, ?, ?, 'pending', NULL, ?, ?)""",
+        (file.filename, rel_path, duration, file_size, uploaded_at,
+         resolved_course_id),
     )
     video_id = cursor.lastrowid
     conn.commit()
@@ -2263,6 +2293,372 @@ async def save_paragraphs(video_id: int, payload: list[dict]):
 
 
 # ---------------------------------------------------------------------------
+# 教师 / 课程归属  (teacher → course → video)
+# ---------------------------------------------------------------------------
+
+# 教师与课程的可写字段白名单。与 VALID_CONFIG_KEYS 同样的思路：
+# 未列出的字段一律忽略，避免前端多传的字段污染 SQL。
+_TEACHER_FIELDS = ("name", "title", "affiliation", "email", "note")
+_COURSE_FIELDS = ("name", "semester", "note")
+
+# 教师聚合统计：课程数 / 视频数 / 段落数 / 总时长。
+# 视频只有指派到该教师名下的课程才计入，未分类视频不属于任何教师。
+_TEACHER_SELECT = """
+    SELECT t.id, t.name, t.title, t.affiliation, t.email, t.note, t.created_at,
+           (SELECT COUNT(*) FROM courses c
+             WHERE c.teacher_id = t.id) AS course_count,
+           (SELECT COUNT(*) FROM videos v
+              JOIN courses c ON c.id = v.course_id
+             WHERE c.teacher_id = t.id) AS video_count,
+           (SELECT COUNT(*) FROM corpus_paragraphs cp
+              JOIN videos v  ON v.id = cp.video_id
+              JOIN courses c ON c.id = v.course_id
+             WHERE c.teacher_id = t.id) AS para_count,
+           (SELECT COALESCE(SUM(v.duration), 0) FROM videos v
+              JOIN courses c ON c.id = v.course_id
+             WHERE c.teacher_id = t.id) AS total_duration
+      FROM teachers t
+"""
+
+_COURSE_SELECT = """
+    SELECT c.id, c.teacher_id, c.name, c.semester, c.note, c.created_at,
+           t.name AS teacher_name,
+           (SELECT COUNT(*) FROM videos v
+             WHERE v.course_id = c.id) AS video_count,
+           (SELECT COUNT(*) FROM corpus_paragraphs cp
+              JOIN videos v ON v.id = cp.video_id
+             WHERE v.course_id = c.id) AS para_count,
+           (SELECT COALESCE(SUM(v.duration), 0) FROM videos v
+             WHERE v.course_id = c.id) AS total_duration
+      FROM courses c
+      JOIN teachers t ON t.id = c.teacher_id
+"""
+
+
+def _clean_fields(payload: dict, allowed: tuple[str, ...]) -> dict[str, str | None]:
+    """Keep only *allowed* keys, trim strings, and map empty strings to NULL.
+
+    Values that are not strings are coerced via ``str()`` so a stray number
+    from the frontend can never reach SQLite as an unexpected type.
+    """
+    out: dict[str, str | None] = {}
+    for key in allowed:
+        if key not in payload:
+            continue
+        raw = payload[key]
+        if raw is None:
+            out[key] = None
+            continue
+        text = str(raw).strip()
+        out[key] = text or None
+    return out
+
+
+@app.get("/api/corpus/teachers")
+async def get_teachers():
+    """List all teachers with aggregated course / video / paragraph stats."""
+    conn = get_db(str(DB_PATH))
+    rows = conn.execute(_TEACHER_SELECT + " ORDER BY t.name").fetchall()
+    conn.close()
+    return [dict(row) for row in rows]
+
+
+@app.post("/api/corpus/teachers")
+async def create_teacher(payload: dict):
+    """Create a teacher.  ``name`` is required; all other fields optional."""
+    fields = _clean_fields(payload, _TEACHER_FIELDS)
+    if not fields.get("name"):
+        raise HTTPException(status_code=400, detail="教师姓名不能为空")
+
+    conn = get_db(str(DB_PATH))
+    cursor = conn.execute(
+        """INSERT INTO teachers (name, title, affiliation, email, note, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (
+            fields["name"],
+            fields.get("title"),
+            fields.get("affiliation"),
+            fields.get("email"),
+            fields.get("note"),
+            datetime.now(timezone.utc).isoformat(),
+        ),
+    )
+    teacher_id = cursor.lastrowid
+    conn.commit()
+    row = conn.execute(
+        _TEACHER_SELECT + " WHERE t.id = ?", (teacher_id,)
+    ).fetchone()
+    conn.close()
+    return JSONResponse(status_code=201, content=dict(row))
+
+
+@app.put("/api/corpus/teachers/{teacher_id}")
+async def update_teacher(teacher_id: int, payload: dict):
+    """Update a teacher.  Only the fields present in the payload are changed."""
+    fields = _clean_fields(payload, _TEACHER_FIELDS)
+    if "name" in fields and not fields["name"]:
+        raise HTTPException(status_code=400, detail="教师姓名不能为空")
+    if not fields:
+        raise HTTPException(status_code=400, detail="没有可更新的字段")
+
+    conn = get_db(str(DB_PATH))
+    if conn.execute(
+        "SELECT id FROM teachers WHERE id=?", (teacher_id,)
+    ).fetchone() is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Teacher not found")
+
+    assignments = ", ".join(f"{k}=?" for k in fields)
+    conn.execute(
+        f"UPDATE teachers SET {assignments} WHERE id=?",
+        (*fields.values(), teacher_id),
+    )
+    conn.commit()
+    row = conn.execute(
+        _TEACHER_SELECT + " WHERE t.id = ?", (teacher_id,)
+    ).fetchone()
+    conn.close()
+    return dict(row)
+
+
+@app.delete("/api/corpus/teachers/{teacher_id}")
+async def delete_teacher(teacher_id: int):
+    """Delete a teacher and their courses.  Videos are NEVER deleted — they
+    fall back to unassigned (``course_id = NULL``).
+
+    FK order matters: clear the child references (videos → courses) before
+    deleting the parent rows, otherwise SQLite raises a FK violation.
+    """
+    conn = get_db(str(DB_PATH))
+    row = conn.execute(
+        "SELECT id, name FROM teachers WHERE id=?", (teacher_id,)
+    ).fetchone()
+    if row is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Teacher not found")
+
+    conn.execute("BEGIN")
+    try:
+        cur = conn.execute(
+            """UPDATE videos SET course_id=NULL
+                WHERE course_id IN (SELECT id FROM courses WHERE teacher_id=?)""",
+            (teacher_id,),
+        )
+        unassigned = cur.rowcount if cur.rowcount > 0 else 0
+        cur = conn.execute("DELETE FROM courses WHERE teacher_id=?", (teacher_id,))
+        removed_courses = cur.rowcount if cur.rowcount > 0 else 0
+        conn.execute("DELETE FROM teachers WHERE id=?", (teacher_id,))
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        conn.close()
+        raise
+    conn.close()
+
+    push_sselog(
+        "[INFO]",
+        f"教师「{row['name']}」已删除（课程 {removed_courses} 门，"
+        f"{unassigned} 个视频转为未分类）",
+    )
+    return {
+        "status": "ok",
+        "teacher_id": teacher_id,
+        "courses_deleted": removed_courses,
+        "videos_unassigned": unassigned,
+    }
+
+
+@app.get("/api/corpus/courses")
+async def get_courses(teacher_id: int | None = None):
+    """List courses, optionally filtered to one teacher."""
+    conn = get_db(str(DB_PATH))
+    if teacher_id is None:
+        rows = conn.execute(
+            _COURSE_SELECT + " ORDER BY t.name, c.name"
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            _COURSE_SELECT + " WHERE c.teacher_id = ? ORDER BY c.name",
+            (teacher_id,),
+        ).fetchall()
+    conn.close()
+    return [dict(row) for row in rows]
+
+
+@app.post("/api/corpus/courses")
+async def create_course(payload: dict):
+    """Create a course under an existing teacher."""
+    fields = _clean_fields(payload, _COURSE_FIELDS)
+    if not fields.get("name"):
+        raise HTTPException(status_code=400, detail="课程名不能为空")
+
+    raw_teacher = payload.get("teacher_id")
+    try:
+        owner_id = int(raw_teacher)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="teacher_id 必须是整数")
+
+    conn = get_db(str(DB_PATH))
+    if conn.execute(
+        "SELECT id FROM teachers WHERE id=?", (owner_id,)
+    ).fetchone() is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Teacher not found")
+
+    cursor = conn.execute(
+        """INSERT INTO courses (teacher_id, name, semester, note, created_at)
+           VALUES (?, ?, ?, ?, ?)""",
+        (
+            owner_id,
+            fields["name"],
+            fields.get("semester"),
+            fields.get("note"),
+            datetime.now(timezone.utc).isoformat(),
+        ),
+    )
+    course_id = cursor.lastrowid
+    conn.commit()
+    row = conn.execute(_COURSE_SELECT + " WHERE c.id = ?", (course_id,)).fetchone()
+    conn.close()
+    return JSONResponse(status_code=201, content=dict(row))
+
+
+@app.put("/api/corpus/courses/{course_id}")
+async def update_course(course_id: int, payload: dict):
+    """Update a course.  Passing ``teacher_id`` moves it to another teacher."""
+    fields = _clean_fields(payload, _COURSE_FIELDS)
+    if "name" in fields and not fields["name"]:
+        raise HTTPException(status_code=400, detail="课程名不能为空")
+
+    conn = get_db(str(DB_PATH))
+    if conn.execute(
+        "SELECT id FROM courses WHERE id=?", (course_id,)
+    ).fetchone() is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Course not found")
+
+    # Optional re-parenting to a different teacher.
+    if payload.get("teacher_id") is not None:
+        try:
+            new_owner = int(payload["teacher_id"])
+        except (TypeError, ValueError):
+            conn.close()
+            raise HTTPException(status_code=400, detail="teacher_id 必须是整数")
+        if conn.execute(
+            "SELECT id FROM teachers WHERE id=?", (new_owner,)
+        ).fetchone() is None:
+            conn.close()
+            raise HTTPException(status_code=404, detail="Teacher not found")
+        fields["teacher_id"] = new_owner
+
+    if not fields:
+        conn.close()
+        raise HTTPException(status_code=400, detail="没有可更新的字段")
+
+    assignments = ", ".join(f"{k}=?" for k in fields)
+    conn.execute(
+        f"UPDATE courses SET {assignments} WHERE id=?",
+        (*fields.values(), course_id),
+    )
+    conn.commit()
+    row = conn.execute(_COURSE_SELECT + " WHERE c.id = ?", (course_id,)).fetchone()
+    conn.close()
+    return dict(row)
+
+
+@app.delete("/api/corpus/courses/{course_id}")
+async def delete_course(course_id: int):
+    """Delete a course.  Its videos fall back to unassigned, never deleted."""
+    conn = get_db(str(DB_PATH))
+    row = conn.execute(
+        "SELECT id, name FROM courses WHERE id=?", (course_id,)
+    ).fetchone()
+    if row is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Course not found")
+
+    conn.execute("BEGIN")
+    try:
+        # Clear child references before deleting the parent row (FK order).
+        cur = conn.execute(
+            "UPDATE videos SET course_id=NULL WHERE course_id=?", (course_id,)
+        )
+        unassigned = cur.rowcount if cur.rowcount > 0 else 0
+        conn.execute("DELETE FROM courses WHERE id=?", (course_id,))
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        conn.close()
+        raise
+    conn.close()
+
+    push_sselog(
+        "[INFO]",
+        f"课程「{row['name']}」已删除（{unassigned} 个视频转为未分类）",
+    )
+    return {
+        "status": "ok",
+        "course_id": course_id,
+        "videos_unassigned": unassigned,
+    }
+
+
+@app.put("/api/corpus/videos/assign")
+async def assign_videos(payload: dict):
+    """Batch-assign videos to a course.
+
+    Body: ``{"video_ids": [1, 2, 3], "course_id": 5}``.
+    A ``course_id`` of ``null`` moves the videos back to unassigned.
+    """
+    raw_ids = payload.get("video_ids")
+    if not isinstance(raw_ids, list) or not raw_ids:
+        raise HTTPException(status_code=400, detail="video_ids 必须是非空数组")
+
+    video_ids: list[int] = []
+    for raw in raw_ids:
+        try:
+            video_ids.append(int(raw))
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status_code=400, detail=f"video_ids 含非整数元素: {raw!r}"
+            )
+
+    raw_course = payload.get("course_id")
+    course_id: int | None
+    if raw_course is None:
+        course_id = None
+    else:
+        try:
+            course_id = int(raw_course)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="course_id 必须是整数或 null")
+
+    conn = get_db(str(DB_PATH))
+    if course_id is not None and conn.execute(
+        "SELECT id FROM courses WHERE id=?", (course_id,)
+    ).fetchone() is None:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Course not found")
+
+    placeholders = ",".join("?" * len(video_ids))
+    conn.execute("BEGIN")
+    try:
+        cur = conn.execute(
+            f"UPDATE videos SET course_id=? WHERE id IN ({placeholders})",
+            (course_id, *video_ids),
+        )
+        assigned = cur.rowcount if cur.rowcount > 0 else 0
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        conn.close()
+        raise
+    conn.close()
+
+    return {"status": "ok", "assigned": assigned, "course_id": course_id}
+
+
+# ---------------------------------------------------------------------------
 # db-viewer: schema + table data
 # ---------------------------------------------------------------------------
 
@@ -2297,7 +2693,8 @@ async def get_db_schema():
 @app.get("/api/corpus/db-table/{table_name}")
 async def get_db_table(table_name: str, limit: int = 100, offset: int = 0):
     """Return rows from a table (read-only, safe table names only)."""
-    allowed = {"videos", "asr_sentences", "corpus_paragraphs", "config"}
+    allowed = {"videos", "asr_sentences", "corpus_paragraphs", "config",
+               "teachers", "courses"}
     if table_name not in allowed:
         raise HTTPException(status_code=400, detail=f"Table not allowed: {table_name}")
     conn = get_db(str(DB_PATH))
@@ -2306,8 +2703,9 @@ async def get_db_table(table_name: str, limit: int = 100, offset: int = 0):
         f"SELECT * FROM \"{table_name}\" LIMIT ? OFFSET ?",
         (limit, offset),
     ).fetchall()
-    # Get column names
-    cols = [c["name"] for c in conn.execute(f"PRAGMA table_info(\"{table_name}\")").fetchall()]
+    # Get column names.  row_factory was cleared above, so PRAGMA rows come
+    # back as bare tuples — index by position (1 = name), not by key.
+    cols = [c[1] for c in conn.execute(f"PRAGMA table_info(\"{table_name}\")").fetchall()]
     total = conn.execute(f"SELECT COUNT(*) FROM \"{table_name}\"").fetchone()[0]
     conn.close()
     return {"columns": cols, "rows": rows, "total": total, "limit": limit, "offset": offset}

@@ -79,18 +79,19 @@ GROUP BY video_id;
 ### 通过 API 读取段落（调用方代码）
 
 ```javascript
-// 方式一：用 corpus-api.js 的 getDetail —— 一次性拿到段落 + 嵌套句子
-const detail = await api.getDetail(videoId);
+// 方式一：detail 端点 —— 一次性拿到段落 + 嵌套句子
+const detail = await (await fetch('http://127.0.0.1:8000/api/corpus/detail/' + videoId)).json();
 // detail.paragraphs → [{ paragraph_index, start_time, end_time, text, sentences: [...] }, ...]
 
-// 方式二：直接 SQL
-const { rows } = await api.sql(
-  "SELECT * FROM corpus_paragraphs WHERE video_id = ? ORDER BY paragraph_index"
-);
+// 方式二：任意 SQL
+const { rows } = await (await fetch('http://127.0.0.1:8000/api/corpus/db-table/_sql', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ sql: "SELECT * FROM corpus_paragraphs WHERE video_id = 1 ORDER BY paragraph_index" })
+})).json();
 // rows → [[id, video_id, paragraph_index, start_time, end_time, text], ...]
 
 // 方式三：分页读表
-const data = await api.getTable("corpus_paragraphs", 100, 0);
+const data = await (await fetch('http://127.0.0.1:8000/api/corpus/db-table/corpus_paragraphs?limit=100&offset=0')).json();
 ```
 
 ```python
@@ -171,16 +172,47 @@ DB_PATH = PROJECT_ROOT / "corpus.db"   # 始终在项目根目录
 
 没有 `.env` 文件，没有环境变量配置，路径硬编码。
 
-### 2.4 全部四张表
+### 2.4 全部六张表
 
 | 表名 | 角色 | 关键列 |
 |---|---|---|
-| `videos` | 视频元数据 | `id`, `name`, `path`, `duration`, `status` (pending/processing/done/failed) |
+| `teachers` | 授课教师 | `id`, `name`, `title`, `affiliation`, `email`, `note` |
+| `courses` | 教师开设的课程 | `id`, `teacher_id` FK, `name`, `semester`, `note` |
+| `videos` | 视频元数据 | `id`, `name`, `path`, `duration`, `status` (pending/processing/done/failed), **`course_id` FK（可 NULL = 未分类）** |
 | **`corpus_paragraphs`** | **⭐ 最终产出：语义段落** | `id`, `video_id`, `paragraph_index`, `start_time`, `end_time`, `text` |
 | `asr_sentences` | 句级颗粒（段落的子对象） | `id`, `video_id`, `paragraph_id` FK, `sentence_index`, `start_time`, `end_time`, `text` |
 | `config` | 键值配置 | `key` PK, `value` |
 
 > **下游应用**：你的主表就是 `corpus_paragraphs`。`asr_sentences` 只有在你需要逐句操作时才读。`videos` 用于过滤和元数据关联。`config` 除非你要自定义配置项，否则不需要碰。
+
+#### ⚠️ 教师归属（2026-07-19 新增）—— 下游必读
+
+在此之前，三个项目都隐式假设"全库 = 一位教师"。现在教师是**显式实体**了，`teachers` / `courses` 由 01-corpus 独家拥有和写入，**下游只读**。
+
+```sql
+-- 按教师取全部段落（02/03 做 within/between 教师对照时的标准写法）
+SELECT cp.*
+FROM corpus_paragraphs cp
+JOIN videos   v ON v.id = cp.video_id
+JOIN courses  c ON c.id = v.course_id
+JOIN teachers t ON t.id = c.teacher_id
+WHERE t.id = ?
+ORDER BY cp.video_id, cp.paragraph_index;
+
+-- 按课程聚合
+SELECT c.name, COUNT(DISTINCT v.id) AS videos, COUNT(cp.id) AS paras
+FROM courses c
+LEFT JOIN videos v            ON v.course_id = c.id
+LEFT JOIN corpus_paragraphs cp ON cp.video_id = v.id
+GROUP BY c.id;
+```
+
+**注意事项：**
+
+1. **`videos` 新增了 `course_id` 列。** 若你的代码写了 `SELECT * FROM videos` 并按**位置**取值，会错位——请改用列名访问。
+2. **`course_id` 可以是 NULL**（未分类）。按教师聚合时用 `INNER JOIN` 会自动排除未分类视频；若要包含，用 `LEFT JOIN` 并处理 NULL。
+3. **术语冲突警告**：02-outline 的 `course_topics` / `course_ckg` 里的 "course" 指**一节课的内容**（作用域 = 一个视频），与这里的 `courses`（教师开设的课，作用域 = 多个视频）**不是一回事**，两者之间没有外键，不要 JOIN。
+4. 删除课程/教师**永远不会删除视频或语料**——只会把 `videos.course_id` 置 NULL。下游可以安全地缓存 `paragraph_id`。
 
 ### 2.5 事务模式
 
@@ -256,22 +288,23 @@ finally:
 
 ### 3.3 前端调用示例
 
+裸 `fetch` 即可，无需任何封装库（02/03 实际就是这么做的）：
+
 ```javascript
-// 使用 corpus-api.js 封装库
-const api = new CorpusAPI();                      // 同域
-const api = new CorpusAPI('http://127.0.0.1:8000'); // 跨域
+const BASE = 'http://127.0.0.1:8000';   // 同域时留空字符串
 
 // 读段落（最重要）
-const detail = await api.getDetail(1);
-// → { id, name, paragraphs: [{ paragraph_index, start_time, end_time, text, sentences: [...] }] }
+const detail = await (await fetch(`${BASE}/api/corpus/detail/1`)).json();
+// → { video_id, video_name, paragraphs: [{ paragraph_index, start_time, end_time, text, sentences: [...] }] }
 
 // 任意 SQL
-const { columns, rows } = await api.sql(
-  "SELECT * FROM corpus_paragraphs WHERE video_id = 1 ORDER BY paragraph_index"
-);
+const { columns, rows } = await (await fetch(`${BASE}/api/corpus/db-table/_sql`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ sql: 'SELECT * FROM corpus_paragraphs WHERE video_id = 1 ORDER BY paragraph_index' })
+})).json();
 
 // 分页读表
-const data = await api.getTable("corpus_paragraphs", 100, 0);
+const data = await (await fetch(`${BASE}/api/corpus/db-table/corpus_paragraphs?limit=100&offset=0`)).json();
 ```
 
 ### 3.4 SSE 实时推送
@@ -391,7 +424,7 @@ LLM 返回后，逐条 INSERT 到 `teaching_actions` 表。处理是**段落级�
 | **数据库** | 共用 `corpus.db`，在同一个文件中新建 `teaching_actions` 表。**不要新建数据库文件**——两张表需要 JOIN |
 | **段落表操作** | **只读**。不要增删改 `corpus_paragraphs` 的行。如果前端需要展示段落文本，JOIN 读取即可 |
 | **配置隔离** | 新应用如需自己的配置项，在 `config` 表中用前缀区分（如 `ta_llm_model`、`ta_labels`） |
-| **前端** | 新建单文件 HTML（如 `teaching.html`），复用 `corpus-api.js` 读取数据 |
+| **前端** | 新建单文件 HTML（如 `teaching.html`），用裸 `fetch` 调上面 §3.3 的端点读取数据 |
 | **后端** | 新建 `main_teaching.py`（或直接在 corpus 的 `main.py` 中追加路由——如果团队选择合并部署） |
 | **启动脚本** | 新应用提供自己的 `start_teaching.py` / `stop_teaching.py` |
 | **共享资源** | Ollama（11434）和 FFmpeg 系统级共享 |
