@@ -54,12 +54,17 @@ _subscriber_lock = threading.Lock()  # protects _subscriber_queues
 _event_loop: asyncio.AbstractEventLoop | None = None
 
 
-def push_sselog(category: str, message: str) -> None:
+def push_sselog(category: str, message: str, video_id: int | None = None) -> None:
     """Thread-safe: broadcast a log event to every connected SSE client.
 
     May be called from any thread.  When called from outside the event-loop
     thread each ``asyncio.Queue.put`` is scheduled onto the loop via
     ``run_coroutine_threadsafe`` so the queue mutation stays single-threaded.
+
+    ``video_id`` scopes the event to one video so the frontend can keep
+    progress bars per-video (and downstream SSE consumers can filter).
+    Events without a video context (model loading, GPU unload, teacher ops)
+    simply omit the field.
     """
     if _event_loop is None:
         return
@@ -68,6 +73,8 @@ def push_sselog(category: str, message: str) -> None:
         "message": message,
         "timestamp": datetime.now().strftime("%H:%M:%S"),
     }
+    if video_id is not None:
+        payload["video_id"] = video_id
     with _subscriber_lock:
         queues_snapshot = list(_subscriber_queues)
     for q in queues_snapshot:
@@ -461,6 +468,9 @@ def _run_whisper_asr(conn, video_id, wav_path):
     - ``"whisperx"`` — WhisperX with optional word alignment
     - ``"whisper"``  — Faster-Whisper (streaming progress)
     """
+    def _log(category, message):
+        push_sselog(category, message, video_id)
+
     model, language, engine = _get_whisper_model(conn)
     lang_param = None if language == "auto" else language
 
@@ -508,7 +518,7 @@ def _run_whisper_asr(conn, video_id, wav_path):
                     pct = segment.end / total_duration
                     overall = 25 + int(pct * 44)
                     if overall > last_progress and overall < 70:
-                        push_sselog("[PROGRESS]", str(overall))
+                        _log("[PROGRESS]", str(overall))
                         last_progress = overall
             conn.execute("COMMIT")
         except Exception:
@@ -522,8 +532,8 @@ def _run_whisper_asr(conn, video_id, wav_path):
     ).fetchone()
     batch_size = int(batch_size_row["value"]) if batch_size_row else 32
 
-    push_sselog("[ASR]", "模型就绪，正在转录…")
-    push_sselog("[PROGRESS]", "30")
+    _log("[ASR]", "模型就绪，正在转录…")
+    _log("[PROGRESS]", "30")
 
     result = model.transcribe(
         str(wav_path), batch_size=batch_size, language=lang_param
@@ -538,42 +548,42 @@ def _run_whisper_asr(conn, video_id, wav_path):
 
     if do_align:
         detected_lang = result.get("language", lang_param or "en")
-        push_sselog("[ASR]", f"加载对齐模型 (语言: {detected_lang})…")
-        push_sselog("[PROGRESS]", "32")
+        _log("[ASR]", f"加载对齐模型 (语言: {detected_lang})…")
+        _log("[PROGRESS]", "32")
         try:
             model_a, metadata = whisperx.load_align_model(
                 language_code=detected_lang,
                 device=getattr(model, "device", "cuda"),
             )
-            push_sselog("[ASR]", "正在对齐词级时间戳…")
-            push_sselog("[PROGRESS]", "35")
+            _log("[ASR]", "正在对齐词级时间戳…")
+            _log("[PROGRESS]", "35")
             aligned = whisperx.align(
                 segments, model_a, metadata, str(wav_path),
                 device=getattr(model, "device", "cuda"),
             )
             segments = aligned["segments"]
-            push_sselog("[ASR]", "对齐完成")
-            push_sselog("[PROGRESS]", "40")
+            _log("[ASR]", "对齐完成")
+            _log("[PROGRESS]", "40")
             del model_a, metadata, aligned
             import torch as _torch
             if _torch.cuda.is_available():
                 _torch.cuda.empty_cache()
         except Exception as exc:
-            push_sselog("[ASR]", f"词对齐失败，回退标点切分: {exc}")
+            _log("[ASR]", f"词对齐失败，回退标点切分: {exc}")
             segments = _split_segments_on_punctuation(segments)
 
         gap_row = conn.execute(
             "SELECT value FROM config WHERE key='asr_vad_silence'"
         ).fetchone()
         gap_threshold = float(gap_row["value"]) if gap_row else 0.5
-        push_sselog("[ASR]", f"gap_threshold={gap_threshold}s  raw={len(segments)}")
+        _log("[ASR]", f"gap_threshold={gap_threshold}s  raw={len(segments)}")
         segments = _split_on_word_gaps(segments, gap_threshold)
-        push_sselog("[ASR]", f"after word-gap split → {len(segments)}")
+        _log("[ASR]", f"after word-gap split → {len(segments)}")
         segments = _merge_to_full_sentences(segments)
-        push_sselog("[ASR]", f"after full-sentence merge → {len(segments)}")
+        _log("[ASR]", f"after full-sentence merge → {len(segments)}")
     else:
         # Fast path: no alignment, just split raw segments on punctuation
-        push_sselog("[ASR]", f"词对齐已禁用，标点切分 raw={len(segments)}")
+        _log("[ASR]", f"词对齐已禁用，标点切分 raw={len(segments)}")
         segments = _split_segments_on_punctuation(segments)
         # Fallback: split oversized segments without any sentence terminators
         oversized = sum(1 for s in segments if len(s["text"]) > 150 and not re.search(r"[.!?。！？]", s["text"]))
@@ -607,9 +617,9 @@ def _run_whisper_asr(conn, video_id, wav_path):
                     continue
                 new_segs.append(s)
             segments = new_segs
-            push_sselog("[ASR]", f"fallback chunk split → {len(segments)} segments")
+            _log("[ASR]", f"fallback chunk split → {len(segments)} segments")
         else:
-            push_sselog("[ASR]", f"after punctuation split → {len(segments)} segments")
+            _log("[ASR]", f"after punctuation split → {len(segments)} segments")
 
     total_duration = segments[-1]["end"] if segments else 0.0
     last_progress = 30
@@ -634,7 +644,7 @@ def _run_whisper_asr(conn, video_id, wav_path):
                 pct = segment["end"] / total_duration
                 overall = 30 + int(pct * 39)
                 if overall > last_progress and overall < 70:
-                    push_sselog("[PROGRESS]", str(overall))
+                    _log("[PROGRESS]", str(overall))
                     last_progress = overall
         conn.execute("COMMIT")
     except Exception:
@@ -843,6 +853,9 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
     context window (32K tokens for qwen2.5).  Each chunk is sent
     independently and the results are merged.
     """
+    def _log(category, message):
+        push_sselog(category, message, video_id)
+
     # --- Cancel check ----------------------------------------------------------
     with _state_lock:
         if video_id in _cancel_set:
@@ -906,7 +919,7 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
 
     # Embedding-only mode: skip LLM entirely
     if merge_mode == "embedding":
-        push_sselog("[LLM]", "合并模式: embedding")
+        _log("[LLM]", "合并模式: embedding")
         emb_model = conn.execute(
             "SELECT value FROM config WHERE key='llm_embedding_model'"
         ).fetchone()
@@ -924,7 +937,7 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
             # Higher slider → lower depth threshold → more valleys detected
             depth = (100 - emb_percentile) / 500.0  # 5→0.19, 50→0.10, 95→0.01
             groups, sims = _valley_merge(sentences_payload, emb_model_name, depth)
-            push_sselog("[LLM]", f"valley merge (depth={depth:.2f}) → {len(groups)} paragraphs")
+            _log("[LLM]", f"valley merge (depth={depth:.2f}) → {len(groups)} paragraphs")
         else:
             groups, sims = _embedding_merge(sentences_payload, emb_model_name, emb_percentile)
         # Store gap similarities for frontend display.  `sims` is empty when
@@ -938,14 +951,14 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
                 (round(sim, 4), video_id, i + 1),
             )
         conn.execute("COMMIT")
-        push_sselog("[LLM]", f"embedding merge → {len(groups)} paragraphs")
-        push_sselog("[PROGRESS]", "85")
+        _log("[LLM]", f"embedding merge → {len(groups)} paragraphs")
+        _log("[PROGRESS]", "85")
         _persist_paragraphs(conn, video_id, sentences, groups)
-        push_sselog("[DONE]", f"paragraph merge done: {len(groups)} paragraphs")
-        push_sselog("[PROGRESS]", "100")
+        _log("[DONE]", f"paragraph merge done: {len(groups)} paragraphs")
+        _log("[PROGRESS]", "100")
         return
 
-    push_sselog("[LLM]", f"合并模式: {merge_mode}")
+    _log("[LLM]", f"合并模式: {merge_mode}")
     payload_json = json.dumps(sentences_payload, ensure_ascii=False)
 
     # --- Chunking: split if payload exceeds ~10K tokens (30K chars) ---------
@@ -960,7 +973,7 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
         for attempt in range(1, 4):
             full_prompt = prompt_template + "\n\n" + payload_str
             tag = f"{label}" if attempt == 1 else f"{label} (重试 {attempt-1})"
-            push_sselog("[LLM]", f"{tag} 调用 {model_name}...")
+            _log("[LLM]", f"{tag} 调用 {model_name}...")
 
             content_parts = []
             token_count = 0
@@ -998,7 +1011,7 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
                             if token_count % 16 == 0 and token_count > 0:
                                 with _state_lock:
                                     if video_id in _cancel_set:
-                                        push_sselog("[INFO]", f"{tag} 已取消")
+                                        _log("[INFO]", f"{tag} 已取消")
                                         return None  # signal cancellation
                             try:
                                 chunk = json.loads(line)
@@ -1010,7 +1023,7 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
                                 content_parts.append(piece)
                             token_count += 1
                             if token_count - last_push >= 8:
-                                push_sselog(
+                                _log(
                                     "[LLM]",
                                     f"{tag} generating... {token_count} tokens",
                                 )
@@ -1018,11 +1031,11 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
 
             except httpx.HTTPError as exc:
                 last_error = RuntimeError(f"Ollama API call failed: {exc}")
-                push_sselog("[LLM]", f"{tag} HTTP error, will retry...")
+                _log("[LLM]", f"{tag} HTTP error, will retry...")
                 continue
 
             content = "".join(content_parts)
-            push_sselog("[LLM]", f"{tag} total {token_count} tokens")
+            _log("[LLM]", f"{tag} total {token_count} tokens")
 
             # Parse JSON
             groups = None
@@ -1065,7 +1078,7 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
                 f"(starts: {content[:200]!r}, ends: {content[-200:]!r})"
             )
             if attempt < 3:
-                push_sselog("[LLM]", f"{tag} 解析失败，重试…")
+                _log("[LLM]", f"{tag} 解析失败，重试…")
 
         raise last_error  # type: ignore[misc]
 
@@ -1074,7 +1087,7 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
         breakpoints = _call_llm_chunk(payload_json, "")
         if breakpoints is None:
             return  # cancelled
-        push_sselog("[PROGRESS]", "80")
+        _log("[PROGRESS]", "80")
     else:
         # Split into chunks that each fit within MAX_PAYLOAD_CHARS.
         # Track the sentence range for each chunk so we can map the LLM's
@@ -1099,7 +1112,7 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
         if current != "[":
             chunks.append((current + "\n]", chunk_start, chunk_count))
 
-        push_sselog("[LLM]", f"input too long ({total} sentences), split into {len(chunks)} chunks...")
+        _log("[LLM]", f"input too long ({total} sentences), split into {len(chunks)} chunks...")
         all_breakpoints: list[int] = []
         for i, (chunk_str, chunk_start_idx, chunk_cnt) in enumerate(chunks):
             chunk_bp = _call_llm_chunk(chunk_str, f"Chunk {i+1}/{len(chunks)}")
@@ -1111,7 +1124,7 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
                 if isinstance(bp, int) and 1 <= bp <= chunk_cnt:
                     all_breakpoints.append(chunk_sentences[bp - 1]["sentence_index"])
             pct = 75 + (i + 1) * 5 // len(chunks)
-            push_sselog("[PROGRESS]", str(pct))
+            _log("[PROGRESS]", str(pct))
         breakpoints = all_breakpoints
 
     # --- Cancel check -------------------------------------------------------
@@ -1174,7 +1187,7 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
             # Renumber
             for i, g in enumerate(groups):
                 g["paragraph_index"] = i + 1
-            push_sselog("[LLM]", f"语义精修：找到 {split_count} 个自然断点")
+            _log("[LLM]", f"语义精修：找到 {split_count} 个自然断点")
 
         # Store inter-sentence similarities for frontend display
         model = _get_embedding_model(emb_model_name)
@@ -1190,16 +1203,16 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
                 )
             conn.execute("COMMIT")
     else:
-        push_sselog("[LLM]", "语义精修已禁用，跳过")
+        _log("[LLM]", "语义精修已禁用，跳过")
 
-    push_sselog("[LLM]", f"parsed {len(groups)} paragraphs")
-    push_sselog("[PROGRESS]", "85")
+    _log("[LLM]", f"parsed {len(groups)} paragraphs")
+    _log("[PROGRESS]", "85")
 
     # --- Transaction: persist paragraphs ----------------------------------
     _persist_paragraphs(conn, video_id, sentences, groups)
 
-    push_sselog("[DONE]", f"paragraph merge done: {len(groups)} paragraphs")
-    push_sselog("[PROGRESS]", "100")
+    _log("[DONE]", f"paragraph merge done: {len(groups)} paragraphs")
+    _log("[PROGRESS]", "100")
 
 
 def _unload_ollama_model(conn) -> None:
@@ -1247,12 +1260,16 @@ def _process_video_task(video_id: int) -> None:
     frontend console can show real-time progress.
     """
     global _whisper_model, _whisper_model_config, _whisper_engine
+
+    def _log(category, message):
+        push_sselog(category, message, video_id)
+
     conn = get_db(str(DB_PATH))
     wav_path = None
     try:
         # --- Transition to processing ----------------------------------------
-        push_sselog("[INFO]", "开始提取视频音频轨… ffmpeg -i input.mp4 -ac 1 -ar 16000")
-        push_sselog("[PROGRESS]", "5")
+        _log("[INFO]", "开始提取视频音频轨… ffmpeg -i input.mp4 -ac 1 -ar 16000")
+        _log("[PROGRESS]", "5")
 
         conn.execute(
             "UPDATE videos SET status='processing' WHERE id=?", (video_id,)
@@ -1273,8 +1290,8 @@ def _process_video_task(video_id: int) -> None:
             (video_id,),
         ).fetchone()
         if existing and existing[0] > 0:
-            push_sselog("[INFO]", f"检测到 {existing[0]} 条已有 ASR 句子，跳过转录直接合并")
-            push_sselog("[PROGRESS]", "70")
+            _log("[INFO]", f"检测到 {existing[0]} 条已有 ASR 句子，跳过转录直接合并")
+            _log("[PROGRESS]", "70")
             _run_llm_paragraph_merge(conn, video_id)
             _unload_ollama_model(conn)
             return
@@ -1317,15 +1334,15 @@ def _process_video_task(video_id: int) -> None:
 
         # FFmpeg completed – this accounts for 20 % of total progress.
         wav_size_mb = wav_path.stat().st_size / (1024 * 1024) if wav_path.exists() else 0.0
-        push_sselog("[INFO]", f"音频提取完成，文件大小 {wav_size_mb:.1f}MB")
-        push_sselog("[PROGRESS]", "20")
+        _log("[INFO]", f"音频提取完成，文件大小 {wav_size_mb:.1f}MB")
+        _log("[PROGRESS]", "20")
 
         # ---- ASR phase --------------------------------------------------------
-        push_sselog("[ASR]", "加载 ASR 模型…")
-        push_sselog("[PROGRESS]", "25")
+        _log("[ASR]", "加载 ASR 模型…")
+        _log("[PROGRESS]", "25")
         _run_whisper_asr(conn, video_id, wav_path)
-        push_sselog("[PROGRESS]", "70")
-        push_sselog("[DONE]", "ASR 转写完成 → asr_sentences")
+        _log("[PROGRESS]", "70")
+        _log("[DONE]", "ASR 转写完成 → asr_sentences")
 
         # Free GPU memory after ASR
         _whisper_model = None
@@ -1334,7 +1351,7 @@ def _process_video_task(video_id: int) -> None:
         import torch as _torch
         if _torch.cuda.is_available():
             _torch.cuda.empty_cache()
-            push_sselog("[INFO]", "WhisperX 显存已释放")
+            _log("[INFO]", "WhisperX 显存已释放")
 
         # Cancel check: stop was requested during Whisper
         with _state_lock:
@@ -1367,7 +1384,7 @@ def _process_video_task(video_id: int) -> None:
 
     except Exception as exc:
         # Push full traceback to SSE console
-        push_sselog("[ERROR]", tb_module.format_exc())
+        _log("[ERROR]", tb_module.format_exc())
 
         error_msg = tb_module.format_exc()
         # Truncate overly long messages so the DB column stays manageable.
@@ -1727,7 +1744,7 @@ async def stop_video(video_id: int):
         conn.commit()
         conn.close()
 
-    push_sselog("[INFO]", f"视频 {video_id} 处理已中止，状态重置为 pending")
+    push_sselog("[INFO]", f"视频 {video_id} 处理已中止，状态重置为 pending", video_id)
     return {"status": "ok", "video_id": video_id}
 
 
@@ -1820,11 +1837,11 @@ async def delete_video(video_id: int):
     try:
         if video_path.exists():
             video_path.unlink()
-            push_sselog("[INFO]", f"视频 {video_id} 已删除（含文件）")
+            push_sselog("[INFO]", f"视频 {video_id} 已删除（含文件）", video_id)
     except OSError as e:
-        push_sselog("[INFO]", f"视频 {video_id} DB 已删除，文件删除失败: {e}")
+        push_sselog("[INFO]", f"视频 {video_id} DB 已删除，文件删除失败: {e}", video_id)
 
-    push_sselog("[INFO]", f"视频 {video_id} 已删除")
+    push_sselog("[INFO]", f"视频 {video_id} 已删除", video_id)
     return {"status": "ok", "video_id": video_id}
 
 
@@ -1865,7 +1882,7 @@ async def remerge_video(video_id: int):
         raise
     conn.close()
 
-    push_sselog("[INFO]", f"视频 {video_id} 已重置为 re-merge，请手动点击 start")
+    push_sselog("[INFO]", f"视频 {video_id} 已重置为 re-merge，请手动点击 start", video_id)
     return {"status": "ok", "video_id": video_id}
 
 
@@ -1897,7 +1914,7 @@ async def reprocess_video(video_id: int):
     conn.commit()
     conn.close()
 
-    push_sselog("[INFO]", f"视频 {video_id} 已重置为 pending，可重新处理")
+    push_sselog("[INFO]", f"视频 {video_id} 已重置为 pending，可重新处理", video_id)
     return JSONResponse(status_code=202, content={"status": "ok", "video_id": video_id})
 
 

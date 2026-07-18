@@ -1649,7 +1649,8 @@ function renderWorkbenchVideoItem(video) {
   if (video.status === 'done') {
     statusHtml = `<div class="text-[9px] text-surface-400 mt-0.5">${video.para_count || 0} ${t('word_paragraphs')}</div>`;
   } else if (video.status === 'processing') {
-    var pct = window._lastProgressPct || 0;
+    // Per-video map — never show another (e.g. the previous) video's percent
+    var pct = window._progressByVideo[video.id] || 0;
     statusHtml = '<div class="flex items-center gap-1.5 mt-1">' +
       '<div class="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden">' +
         '<div class="h-full rounded-full transition-all duration-200 ease-out" style="width:' + pct + '%;background:linear-gradient(90deg,#6366f1,#818cf8);"></div>' +
@@ -3647,10 +3648,12 @@ if (document.readyState !== 'loading') {
     return t('stage_done');
   }
 
-  // Keep track of the latest progress for the video list item
-  window._lastProgressPct = 0;
+  // Per-video progress map — events carry video_id, so a queued video's
+  // list item never shows another video's percentage.
+  window._progressByVideo = {};
+  window._lastProgressPct = 0;   // console-bar level (single worker → current task)
 
-  function updateProgressBar(percent) {
+  function updateProgressBar(percent, videoId) {
     if (pgBar) pgBar.style.display = '';
     if (pgStage) pgStage.textContent = stageLabel(percent);
     if (pgPct) pgPct.textContent = percent + '%';
@@ -3661,16 +3664,23 @@ if (document.readyState !== 'loading') {
     if (hStage) { hStage.textContent = stageLabel(percent); hStage.style.display = ''; }
     if (hPct)   { hPct.textContent = percent + '%'; hPct.style.display = ''; }
     window._lastProgressPct = percent;
+    if (videoId != null) window._progressByVideo[videoId] = percent;
     // Update video list progress bars in-place — do NOT rebuild the
     // entire list (would reset the <video> element and cause flicker).
-    document.querySelectorAll('.video-item .tabular-nums').forEach(function(el) {
-      // Only update percentage spans (skip the "..." placeholder)
-      if (el.textContent.indexOf('%') >= 0 || el.textContent === '...') {
-        el.textContent = percent + '%';
-      }
-    });
-    document.querySelectorAll('.video-item [style*="width:"][style*="linear-gradient"]').forEach(function(el) {
-      el.style.width = percent + '%';
+    // Scope to the event's video item when video_id is present; legacy
+    // events without one fall back to updating all processing items.
+    var scope = videoId != null
+      ? document.querySelectorAll('.video-item[data-video="' + videoId + '"]')
+      : document.querySelectorAll('.video-item');
+    scope.forEach(function(item) {
+      item.querySelectorAll('.tabular-nums').forEach(function(el) {
+        if (el.textContent.indexOf('%') >= 0 || el.textContent === '...') {
+          el.textContent = percent + '%';
+        }
+      });
+      item.querySelectorAll('[style*="width:"][style*="linear-gradient"]').forEach(function(el) {
+        el.style.width = percent + '%';
+      });
     });
   }
 
@@ -3716,7 +3726,11 @@ if (document.readyState !== 'loading') {
       if (payload.category === '[PROGRESS]') {
         var pct = parseInt(payload.message, 10);
         if (!isNaN(pct)) {
-          updateProgressBar(pct);
+          updateProgressBar(pct, payload.video_id);
+          // A finished video's entry is no longer needed in the map
+          if (pct >= 100 && payload.video_id != null) {
+            delete window._progressByVideo[payload.video_id];
+          }
           // Only log milestone percentages (divisible by 10) or 100
           if (pct % 10 === 0 || pct === 100) {
             addLogLine(payload.category, payload.message, payload.timestamp);

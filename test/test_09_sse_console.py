@@ -60,6 +60,42 @@ def fresh_db():
         pass
 
 
+@pytest.fixture
+def sample_mp4():
+    """Create a small 1-second test mp4 file using ffmpeg."""
+    import os
+    import subprocess
+    import tempfile
+
+    fd, tmp_path = tempfile.mkstemp(suffix=".mp4")
+    os.close(fd)
+    subprocess.run(
+        [
+            "ffmpeg", "-y",
+            "-f", "lavfi", "-i", "color=c=black:s=32x32:d=1",
+            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+            "-shortest", "-t", "1",
+            tmp_path,
+        ],
+        check=True,
+        capture_output=True,
+    )
+    yield Path(tmp_path)
+    if os.path.exists(tmp_path):
+        os.unlink(tmp_path)
+
+
+def upload_video(client, sample_mp4, filename="test_video.mp4"):
+    """Helper: upload a video and return the video_id."""
+    with open(sample_mp4, "rb") as f:
+        resp = client.post(
+            "/api/corpus/upload",
+            files={"file": (filename, f, "video/mp4")},
+        )
+    assert resp.status_code == 202, f"Upload failed: {resp.text}"
+    return resp.json()["video_id"]
+
+
 # ---------------------------------------------------------------------------
 # Route registration tests
 # ---------------------------------------------------------------------------
@@ -285,6 +321,105 @@ async def test_push_sselog_broadcasts_to_multiple_queues():
     finally:
         main_module._subscriber_queues.remove(q1)
         main_module._subscriber_queues.remove(q2)
+
+
+@pytest.mark.asyncio
+async def test_push_sselog_carries_video_id():
+    """Events pushed with a video_id include it in the payload; events
+    without one omit the key entirely (backward-compatible shape).
+
+    The frontend uses video_id to keep progress bars per-video, and
+    HANDOFF §3.4 documents the field for downstream SSE consumers.
+    """
+    import main as main_module
+
+    main_module._event_loop = asyncio.get_running_loop()
+
+    test_q: asyncio.Queue = asyncio.Queue()
+    main_module._subscriber_queues.append(test_q)
+
+    try:
+        main_module.push_sselog("[PROGRESS]", "42", video_id=7)
+        main_module.push_sselog("[INFO]", "no video context")
+
+        scoped = await asyncio.wait_for(test_q.get(), timeout=2.0)
+        unscoped = await asyncio.wait_for(test_q.get(), timeout=2.0)
+
+        assert scoped["video_id"] == 7
+        assert scoped["message"] == "42"
+        assert "video_id" not in unscoped, (
+            "events without a video context must omit the key"
+        )
+    finally:
+        main_module._subscriber_queues.remove(test_q)
+
+
+def test_pipeline_progress_events_carry_video_id(client, sample_mp4):
+    """End-to-end: the worker's [PROGRESS] / [DONE] events for a processing
+    run are scoped to that video's id."""
+    import json as json_module
+    from unittest.mock import MagicMock, patch
+
+    import main as main_module
+
+    video_id = upload_video(client, sample_mp4, "sse_scope.mp4")
+
+    captured = []
+    real_push = main_module.push_sselog
+
+    def spy(category, message, video_id_arg=None):
+        captured.append((category, message, video_id_arg))
+        real_push(category, message, video_id_arg)
+
+    segments = [
+        {"start": 0.0, "end": 1.0, "text": "你好."},
+        {"start": 1.0, "end": 2.0, "text": "世界."},
+    ]
+    mock_model = MagicMock()
+    mock_model.transcribe.return_value = {"segments": segments}
+
+    mock_stream = MagicMock()
+    mock_stream.status_code = 200
+    mock_stream.iter_lines.return_value = iter(
+        [json_module.dumps({"message": {"content": ch}}) for ch in "[1]"]
+    )
+    mock_stream.__enter__.return_value = mock_stream
+    mock_stream.__exit__.return_value = False
+    mock_client = MagicMock()
+    mock_client.stream.return_value = mock_stream
+    mock_client.__enter__.return_value = mock_client
+    mock_client.__exit__.return_value = False
+
+    with patch("subprocess.run") as mock_run, \
+         patch("main.whisperx.load_model", return_value=mock_model), \
+         patch("httpx.Client", return_value=mock_client), \
+         patch.object(main_module, "push_sselog", side_effect=spy):
+        mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+        resp = client.post(f"/api/corpus/process/{video_id}")
+        assert resp.status_code == 202
+
+        deadline = time.time() + 10.0
+        while time.time() < deadline:
+            from database import get_db
+            conn = get_db(str(DB_PATH))
+            row = conn.execute(
+                "SELECT status FROM videos WHERE id=?", (video_id,)
+            ).fetchone()
+            conn.close()
+            if row and row["status"] in ("done", "failed"):
+                break
+            time.sleep(0.1)
+        assert row and row["status"] == "done", f"pipeline failed: {row}"
+
+    progress = [c for c in captured if c[0] == "[PROGRESS]"]
+    done = [c for c in captured if c[0] == "[DONE]"]
+    assert progress, "pipeline must emit progress events"
+    assert all(vid == video_id for (_, _, vid) in progress), (
+        f"every [PROGRESS] must be scoped to video {video_id}: {progress}"
+    )
+    assert all(vid == video_id for (_, _, vid) in done), (
+        f"every [DONE] must be scoped to video {video_id}: {done}"
+    )
 
 
 # ---------------------------------------------------------------------------
