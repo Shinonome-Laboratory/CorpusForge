@@ -162,6 +162,22 @@
   .video-item:hover { background: #f8fafc; }
   .video-item.active { background: #eef2ff; border-left-color: #6366f1; }
 
+  /* Workbench video-list course groups (teacher · course, collapsible) */
+  .wb-group-header {
+    display: flex; align-items: center; gap: 6px;
+    padding: 5px 10px; margin-top: 2px;
+    font-size: 10px; font-weight: 600; color: #64748b;
+    cursor: pointer; user-select: none;
+    background: #f8fafc;
+    border-top: 1px solid #f1f5f9; border-bottom: 1px solid #f1f5f9;
+    position: sticky; top: 0; z-index: 5;
+    transition: background 0.12s ease, color 0.12s ease;
+  }
+  .wb-group-header:hover { background: #f1f5f9; color: #334155; }
+  .wb-group-header .chev { width: 10px; font-size: 9px; color: #94a3b8; flex-shrink: 0; }
+  .wb-group-header.unassigned { color: #b45309; background: #fffbeb; border-color: #fef3c7; }
+  .wb-group-header.unassigned:hover { background: #fef3c7; }
+
   /* Nav tabs */
   .nav-tab {
     transition: all 0.15s ease;
@@ -1361,15 +1377,9 @@ document.getElementById('lang-switch').addEventListener('click', function() {
 
 // 全局刷新：根据当前页面重绘动态内容
 function refreshUI() {
-  // 刷新视频列表（工作台侧栏）
+  // 刷新视频列表（工作台侧栏）—— 分组渲染的单一入口，组名随语言切换
   if (workbenchVideoList.length > 0) {
-    const listEl = document.getElementById('video-list');
-    listEl.innerHTML = '';
-    workbenchVideoList.forEach(v => listEl.appendChild(renderWorkbenchVideoItem(v)));
-    if (workbenchSelectedVideoId) {
-      const selItem = listEl.querySelector(`.video-item[data-video="${workbenchSelectedVideoId}"]`);
-      if (selItem) selItem.classList.add('active');
-    }
+    renderWorkbenchVideoList();
   }
   // 刷新段落卡片
   if (workbenchDetailCache.data && workbenchDetailCache.data.paragraphs) {
@@ -1591,8 +1601,119 @@ document.getElementById('save-btn').addEventListener('click', function() {
 let workbenchVideoList = [];
 let workbenchSelectedVideoId = null;
 
-async function loadWorkbenchVideos() {
+// ── 分组折叠状态：持久化展开的组 key（'c<courseId>' / 'unassigned'）──
+function _loadOpenGroups() {
+  try {
+    const raw = localStorage.getItem('wb_open_groups');
+    return raw ? new Set(JSON.parse(raw)) : null;
+  } catch (e) { return null; }
+}
+let workbenchOpenGroups = _loadOpenGroups();   // null = 首次访问，渲染时定默认
+
+function _saveOpenGroups() {
+  localStorage.setItem('wb_open_groups', JSON.stringify(Array.from(workbenchOpenGroups)));
+}
+
+function videoGroupKey(v) {
+  return v.course_id != null ? 'c' + v.course_id : 'unassigned';
+}
+
+// ── 分组渲染：按 教师 · 课程 折叠展示，未分类殿后 ──
+// 语言切换（refreshUI）与数据刷新共用此单一入口。
+function renderWorkbenchVideoList() {
   const listEl = document.getElementById('video-list');
+  listEl.innerHTML = '';
+  const videos = workbenchVideoList;
+  if (videos.length === 0) {
+    listEl.innerHTML = '<div class="px-4 py-8 text-center text-[10px] text-surface-300">' + t('no_videos') + '</div>';
+    return;
+  }
+
+  // 按课程聚组；组内保持 API 的上传时间倒序
+  const groupMap = new Map();
+  videos.forEach(function(v) {
+    const key = videoGroupKey(v);
+    if (!groupMap.has(key)) {
+      groupMap.set(key, {
+        key: key,
+        label: v.course_id != null
+          ? (v.teacher_name ? v.teacher_name + ' · ' : '') + v.course_name
+          : t('course_unassigned'),
+        unassigned: v.course_id == null,
+        videos: []
+      });
+    }
+    groupMap.get(key).videos.push(v);
+  });
+  const groups = Array.from(groupMap.values()).sort(function(a, b) {
+    if (a.unassigned !== b.unassigned) return a.unassigned ? 1 : -1;
+    return a.label.localeCompare(b.label, 'zh');
+  });
+
+  // 首次（无持久化状态）：只展开选中视频所在组，否则第一组
+  if (workbenchOpenGroups == null) {
+    workbenchOpenGroups = new Set();
+    let openKey = null;
+    if (workbenchSelectedVideoId != null) {
+      const sel = videos.find(v => v.id === workbenchSelectedVideoId);
+      if (sel) openKey = videoGroupKey(sel);
+    }
+    workbenchOpenGroups.add(openKey || groups[0].key);
+    _saveOpenGroups();
+  }
+
+  groups.forEach(function(g) {
+    const open = workbenchOpenGroups.has(g.key);
+
+    const header = document.createElement('div');
+    header.className = 'wb-group-header' + (g.unassigned ? ' unassigned' : '');
+    header.setAttribute('data-group', g.key);
+
+    const chev = document.createElement('span');
+    chev.className = 'chev';
+    chev.textContent = open ? '▾' : '▸';
+
+    const label = document.createElement('span');
+    label.className = 'flex-1 min-w-0 truncate';
+    label.textContent = g.label;
+    label.title = g.label;
+
+    header.appendChild(chev);
+    header.appendChild(label);
+
+    // 折叠时也能看出组里有任务在跑
+    if (g.videos.some(v => v.status === 'processing')) {
+      const dot = document.createElement('span');
+      dot.className = 'status-dot processing';
+      header.appendChild(dot);
+    }
+
+    const count = document.createElement('span');
+    count.className = 'text-[9px] text-surface-300 tabular-nums shrink-0';
+    count.textContent = g.videos.length;
+    header.appendChild(count);
+
+    header.addEventListener('click', function() {
+      if (workbenchOpenGroups.has(g.key)) workbenchOpenGroups.delete(g.key);
+      else workbenchOpenGroups.add(g.key);
+      _saveOpenGroups();
+      renderWorkbenchVideoList();
+    });
+    listEl.appendChild(header);
+
+    if (open) {
+      g.videos.forEach(v => listEl.appendChild(renderWorkbenchVideoItem(v)));
+    }
+  });
+
+  // 恢复选中高亮（所在组折叠时项不在 DOM，选择本身不受影响）
+  if (workbenchSelectedVideoId != null) {
+    const selItem = listEl.querySelector('.video-item[data-video="' + workbenchSelectedVideoId + '"]');
+    if (selItem) selItem.classList.add('active');
+  }
+}
+
+async function loadWorkbenchVideos() {
   const countEl = document.getElementById('workbench-video-count');
   let videos = [];
   try {
@@ -1605,37 +1726,27 @@ async function loadWorkbenchVideos() {
   }
   workbenchVideoList = videos;
   countEl.textContent = videos.length;
-  listEl.innerHTML = '';
-  if (videos.length === 0) {
-    listEl.innerHTML = '<div class="px-4 py-8 text-center text-[10px] text-surface-300">' + t('no_videos') + '</div>';
-    return;
-  }
-  videos.forEach(v => {
-    listEl.appendChild(renderWorkbenchVideoItem(v));
-  });
-  // Auto-select first video if none selected
-  if (!workbenchSelectedVideoId && videos.length > 0) {
-    const firstItem = listEl.querySelector('.video-item');
+  renderWorkbenchVideoList();
+  if (videos.length === 0) return;
+
+  // Auto-select the first VISIBLE video (first item of the first open group)
+  if (!workbenchSelectedVideoId) {
+    const firstItem = document.querySelector('#video-list .video-item');
     if (firstItem) {
+      const vid = parseInt(firstItem.getAttribute('data-video'), 10);
       firstItem.classList.add('active');
-      workbenchSelectedVideoId = videos[0].id;
-      // Load sentences and video for the initially selected video
-      loadWorkbenchSentences(videos[0].id);
-      loadWorkbenchParagraphs(videos[0].id);
-      setWorkbenchVideoSrc(videos[0].id);
+      workbenchSelectedVideoId = vid;
+      loadWorkbenchSentences(vid);
+      loadWorkbenchParagraphs(vid);
+      setWorkbenchVideoSrc(vid);
     }
-  } else if (workbenchSelectedVideoId) {
-    // Restore selection
-    const selItem = listEl.querySelector(`.video-item[data-video="${workbenchSelectedVideoId}"]`);
-    if (selItem) {
-      selItem.classList.add('active');
-      const selVideo = workbenchVideoList.find(function(v) { return v.id === workbenchSelectedVideoId; });
-      // Only auto-load content if the video has data (not pending or freshly reset)
-      if (selVideo && selVideo.status !== 'pending') {
-        loadWorkbenchSentences(workbenchSelectedVideoId);
-        loadWorkbenchParagraphs(workbenchSelectedVideoId);
-        setWorkbenchVideoSrc(workbenchSelectedVideoId);
-      }
+  } else {
+    const selVideo = workbenchVideoList.find(function(v) { return v.id === workbenchSelectedVideoId; });
+    // Only auto-load content if the video has data (not pending or freshly reset)
+    if (selVideo && selVideo.status !== 'pending') {
+      loadWorkbenchSentences(workbenchSelectedVideoId);
+      loadWorkbenchParagraphs(workbenchSelectedVideoId);
+      setWorkbenchVideoSrc(workbenchSelectedVideoId);
     }
   }
 }
