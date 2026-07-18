@@ -927,22 +927,20 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
             push_sselog("[LLM]", f"valley merge (depth={depth:.2f}) → {len(groups)} paragraphs")
         else:
             groups, sims = _embedding_merge(sentences_payload, emb_model_name, emb_percentile)
-        # Store gap similarities for frontend display
+        # Store gap similarities for frontend display.  `sims` is empty when
+        # the embedding model is unavailable (time-gap fallback) or when there
+        # are fewer than 2 sentences — iterate over it directly so those cases
+        # skip the UPDATE loop instead of raising IndexError.
         conn.execute("BEGIN")
-        for i in range(total - 1):
+        for i, sim in enumerate(sims):
             conn.execute(
                 "UPDATE asr_sentences SET gap_similarity=? WHERE video_id=? AND sentence_index=?",
-                (round(sims[i], 4), video_id, i + 1),
+                (round(sim, 4), video_id, i + 1),
             )
         conn.execute("COMMIT")
         push_sselog("[LLM]", f"embedding merge → {len(groups)} paragraphs")
-        push_sselog("[PROGRESS]", "80")
-        push_sselog("[LLM]", f"parsed {len(groups)} paragraphs")
-        push_sselog("[PROGRESS]", "82")
-        push_sselog("[LLM]", f"merge 50% - {len(groups)} paragraphs")
         push_sselog("[PROGRESS]", "85")
         _persist_paragraphs(conn, video_id, sentences, groups)
-        push_sselog("[LLM]", f"merge 100% - {len(groups)} paragraphs")
         push_sselog("[DONE]", f"paragraph merge done: {len(groups)} paragraphs")
         push_sselog("[PROGRESS]", "100")
         return
@@ -1195,14 +1193,11 @@ def _run_llm_paragraph_merge(conn, video_id: int) -> None:
         push_sselog("[LLM]", "语义精修已禁用，跳过")
 
     push_sselog("[LLM]", f"parsed {len(groups)} paragraphs")
-    push_sselog("[PROGRESS]", "82")
-    push_sselog("[LLM]", f"merge 50% - {len(groups)} paragraphs")
     push_sselog("[PROGRESS]", "85")
 
     # --- Transaction: persist paragraphs ----------------------------------
     _persist_paragraphs(conn, video_id, sentences, groups)
 
-    push_sselog("[LLM]", f"merge 100% - {len(groups)} paragraphs")
     push_sselog("[DONE]", f"paragraph merge done: {len(groups)} paragraphs")
     push_sselog("[PROGRESS]", "100")
 
@@ -1326,12 +1321,11 @@ def _process_video_task(video_id: int) -> None:
         push_sselog("[PROGRESS]", "20")
 
         # ---- ASR phase --------------------------------------------------------
-        engine_label = "WhisperX" if _whisper_engine == "whisperx" else "Whisper"
         push_sselog("[ASR]", "加载 ASR 模型…")
         push_sselog("[PROGRESS]", "25")
         _run_whisper_asr(conn, video_id, wav_path)
         push_sselog("[PROGRESS]", "70")
-        push_sselog("[DONE]", f"ASR 转写完成 → asr_sentences")
+        push_sselog("[DONE]", "ASR 转写完成 → asr_sentences")
 
         # Free GPU memory after ASR
         _whisper_model = None
@@ -1385,6 +1379,12 @@ def _process_video_task(video_id: int) -> None:
         )
         conn.commit()
     finally:
+        # The cancel flag must never outlive its task: if an exception (or an
+        # early return) skipped the in-pipeline checkpoints, a leftover flag
+        # would silently abort the NEXT run of this video at the first
+        # checkpoint.  Discard is idempotent, so this is safe on every path.
+        with _state_lock:
+            _cancel_set.discard(video_id)
         conn.close()
 
 

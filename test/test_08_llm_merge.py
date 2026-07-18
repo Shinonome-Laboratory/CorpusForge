@@ -616,3 +616,74 @@ def test_final_status_is_done_after_full_pipeline(client, sample_mp4):
                 assert row["error_message"] is None, (
                     f"Expected error_message=NULL, got '{row['error_message']}'"
                 )
+
+
+def test_embedding_mode_survives_missing_embedding_model(client, sample_mp4):
+    """Regression: embedding merge mode with sentence-transformers UNAVAILABLE.
+
+    ``_embedding_merge`` then takes the time-gap fallback and returns an empty
+    ``sims`` list, but the caller used to iterate ``range(total - 1)`` over it
+    → IndexError → video failed.  The fallback must instead complete the merge
+    (splitting on >3 s gaps) and leave gap_similarity as NULL.
+
+    The autouse fixture already sets ``main.SentenceTransformer = None``,
+    which is exactly the trigger condition.
+    """
+    video_id = upload_video(client, sample_mp4)
+    _create_dummy_wav(video_id)
+
+    # Segments with a >3 s silence between #2 and #3 → fallback splits there.
+    segments = [
+        {"start": 0.0, "end": 1.0, "text": "你好"},
+        {"start": 1.0, "end": 2.0, "text": "世界"},
+        {"start": 6.0, "end": 7.0, "text": "新话题"},
+        {"start": 7.0, "end": 8.0, "text": "继续"},
+    ]
+    mock_model_instance = MagicMock()
+    mock_model_instance.transcribe.return_value = {"segments": segments}
+
+    # Switch merge mode to embedding — no Ollama involved at all.
+    conn = get_db(str(DB_PATH))
+    conn.execute(
+        "INSERT OR REPLACE INTO config (key, value) VALUES ('llm_merge_mode', 'embedding')"
+    )
+    conn.commit()
+    conn.close()
+
+    # httpx must be mocked even though embedding mode skips the LLM call:
+    # the pipeline tail still POSTs _unload_ollama_model to the REAL Ollama
+    # (unloading the user's live model and holding the DB conn open while
+    # the next test file tries to unlink the DB).
+    mock_client = MagicMock()
+    mock_client.__enter__.return_value = mock_client
+    mock_client.__exit__.return_value = False
+
+    with patch("subprocess.run") as mock_ffmpeg:
+        mock_ffmpeg.return_value = MagicMock(returncode=0, stdout="", stderr="")
+        with patch("main.whisperx.load_model", return_value=mock_model_instance):
+            with patch("httpx.Client", return_value=mock_client):
+                resp = client.post(f"/api/corpus/process/{video_id}")
+                assert resp.status_code == 202
+
+                row = _wait_for_status(video_id, {"done", "failed"})
+                assert row is not None, "Worker did not finish in time"
+                assert row["status"] == "done", (
+                    f"Embedding fallback must not crash the pipeline: "
+                    f"{row['error_message']}"
+                )
+
+    conn = get_db(str(DB_PATH))
+    paras = conn.execute(
+        "SELECT id FROM corpus_paragraphs WHERE video_id=? ORDER BY paragraph_index",
+        (video_id,),
+    ).fetchall()
+    sims = conn.execute(
+        "SELECT gap_similarity FROM asr_sentences WHERE video_id=?",
+        (video_id,),
+    ).fetchall()
+    conn.close()
+
+    assert len(paras) == 2, "time-gap fallback should split at the 4 s silence"
+    assert all(s["gap_similarity"] is None for s in sims), (
+        "no embedding model → gap_similarity must stay NULL"
+    )

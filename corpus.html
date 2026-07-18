@@ -449,7 +449,7 @@
     </aside>
 
     <!-- Col 3+4: Dual Pane -->
-    <div class="flex-1 flex overflow-hidden bg-surface-50">
+    <div class="flex-1 flex overflow-hidden bg-surface-50" id="dual-pane">
 
       <!-- Left Pane: ASR (top) + Video (bottom) -->
       <div class="flex flex-col bg-white overflow-hidden" style="width:40%;" id="left-pane">
@@ -1383,7 +1383,7 @@ function refreshUI() {
       item.innerHTML = `<div class="flex items-center gap-1.5">
         <span class="status-dot ${statusClass}"></span>
         <div class="min-w-0 flex-1">
-          <div class="text-[11.5px] font-medium text-surface-800 truncate leading-tight">${v.name}</div>
+          <div class="text-[11.5px] font-medium text-surface-800 truncate leading-tight">${escapeHtml(v.name)}</div>
           <div class="text-[9px] text-surface-400 mt-0.5">${(v.asr_count||0)} ${t('word_sentences_unit')} · ${(v.para_count||0)} ${t('word_paragraphs')}</div>
         </div>
       </div>`;
@@ -1658,7 +1658,7 @@ function renderWorkbenchVideoItem(video) {
     '</div>';
   } else if (video.status === 'failed') {
     const errMsg = video.error_message || t('status_failed');
-    statusHtml = `<div class="text-[9px] text-red-400 mt-0.5">${errMsg}</div>`;
+    statusHtml = `<div class="text-[9px] text-red-400 mt-0.5">${escapeHtml(errMsg)}</div>`;
   } else {
     statusHtml = `<div class="text-[9px] text-surface-400 mt-0.5">${t('status_queued')}</div>`;
   }
@@ -1689,13 +1689,13 @@ function renderWorkbenchVideoItem(video) {
     const attr = video.teacher_name
       ? video.teacher_name + ' · ' + video.course_name
       : video.course_name;
-    attrHtml = `<div class="text-[9px] text-accent-500 truncate leading-tight mt-0.5">${attr}</div>`;
+    attrHtml = `<div class="text-[9px] text-accent-500 truncate leading-tight mt-0.5">${escapeHtml(attr)}</div>`;
   }
 
   item.innerHTML = `<div class="flex items-center gap-1.5">
     <span class="status-dot ${statusClass}"></span>
     <div class="min-w-0 flex-1">
-      <div class="text-[11.5px] font-medium text-surface-800 truncate leading-tight">${name}</div>
+      <div class="text-[11.5px] font-medium text-surface-800 truncate leading-tight">${escapeHtml(name)}</div>
       ${attrHtml}
       ${statusHtml}
     </div>
@@ -2413,51 +2413,6 @@ loadWorkbenchVideos();
 // ═══ DASHBOARD: State ═══════════════════════════
 let dashboardSelectedVideoId = null;
 let dashboardVideoList = [];
-const DASHBOARD_MOCK_VIDEOS = [
-  { id: 1, name: '20260613_高一数学_集合', status: 'done', asr_count: 237, para_count: 47 },
-  { id: 2, name: '20260612_高二数学_函数', status: 'done', asr_count: 260, para_count: 52 },
-  { id: 3, name: '20260611_高一数学_数列', status: 'processing', asr_count: 198, para_count: 41 },
-  { id: 4, name: '20260610_高一数学_三角', status: 'failed', asr_count: 0, para_count: 0 },
-  { id: 5, name: '20260609_高二数学_概率', status: 'pending', asr_count: 0, para_count: 0 }
-];
-const DASHBOARD_MOCK_DETAIL = {
-  1: {
-    asr: [
-      { sentence_index: 1, start_time: 0.00, end_time: 1.20, text: "同学们好" },
-      { sentence_index: 2, start_time: 1.50, end_time: 3.80, text: "今天我们开始讲集合的概念" },
-      { sentence_index: 3, start_time: 4.00, end_time: 6.50, text: "请大家把书翻到第5页" },
-      { sentence_index: 4, start_time: 6.80, end_time: 10.20, text: "集合是数学中最基本的概念" },
-      { sentence_index: 5, start_time: 10.50, end_time: 14.10, text: "我们来看第一个例子" },
-      { sentence_index: 6, start_time: 14.30, end_time: 18.00, text: "假设A等于1,2,3" },
-      { sentence_index: 7, start_time: 18.20, end_time: 22.50, text: "那么元素1属于集合A" },
-      { sentence_index: 8, start_time: 22.80, end_time: 25.40, text: "很好接下来我们看第二个例子" }
-    ],
-    paragraphs: [
-      { paragraph_index: 1, start_time: 0.00, end_time: 25.40, text: "同学们好，今天我们开始讲集合的概念。请大家把书翻到第5页。集合是数学中最基本的概念。我们来看第一个例子，假设A等于1,2,3，那么元素1属于集合A。" },
-      { paragraph_index: 2, start_time: 25.80, end_time: 48.20, text: "很好接下来我们看第二个例子。第二个例子稍微复杂一些，涉及到集合的运算。大家先思考一下，两个集合之间可以做什么样的操作？" },
-      { paragraph_index: 3, start_time: 48.50, end_time: 72.00, text: "我们有并集和交集两种基本运算。并集就是把两个集合的所有元素放到一起，交集就是取两个集合都有的元素。这个大家理解了吗？" }
-    ]
-  },
-  2: {
-    asr: [
-      { sentence_index: 1, start_time: 0.00, end_time: 1.50, text: "今天我们继续讲函数的性质" },
-      { sentence_index: 2, start_time: 1.80, end_time: 5.20, text: "首先回顾一下上节课的内容" },
-      { sentence_index: 3, start_time: 5.50, end_time: 10.00, text: "函数的单调性是指函数值随自变量增大而增大或减小" }
-    ],
-    paragraphs: [
-      { paragraph_index: 1, start_time: 0.00, end_time: 10.00, text: "今天我们继续讲函数的性质，首先回顾一下上节课的内容。函数的单调性是指函数值随自变量增大而增大或减小。" }
-    ]
-  },
-  3: {
-    asr: [
-      { sentence_index: 1, start_time: 0.00, end_time: 2.00, text: "今天讲数列的求和" },
-      { sentence_index: 2, start_time: 2.30, end_time: 6.00, text: "等差数列的求和公式是首项加末项乘以项数除以二" }
-    ],
-    paragraphs: [
-      { paragraph_index: 1, start_time: 0.00, end_time: 6.00, text: "今天讲数列的求和。等差数列的求和公式是首项加末项乘以项数除以二。" }
-    ]
-  }
-};
 
 // ═══ DASHBOARD: Load video list ═════════════════
 async function loadDashboardVideos() {
@@ -2467,14 +2422,15 @@ async function loadDashboardVideos() {
   let videos = [];
   try {
     const resp = await fetch('/api/corpus/videos');
-    if (resp.ok) {
-      videos = await resp.json();
-    } else {
-      throw new Error('API not available');
-    }
+    if (!resp.ok) throw new Error('API not available');
+    videos = await resp.json();
   } catch (e) {
-    console.log('⚠ /api/corpus/videos 不可用，使用模拟数据');
-    videos = DASHBOARD_MOCK_VIDEOS;
+    // 绝不用假数据顶替：明确报错，让用户知道看到的是空列表而非真相
+    showToast(t('toast_api_videos_fail'));
+    listEl.innerHTML = '<div class="px-4 py-8 text-center text-[10px] text-red-400">' + t('toast_api_videos_fail') + '</div>';
+    statsEl.textContent = '—';
+    countEl.textContent = '0';
+    return;
   }
   dashboardVideoList = videos;
   // Update stats bar
@@ -2497,7 +2453,7 @@ async function loadDashboardVideos() {
     item.innerHTML = `<div class="flex items-center gap-1.5">
       <span class="status-dot ${statusClass}"></span>
       <div class="min-w-0 flex-1">
-        <div class="text-[11.5px] font-medium text-surface-800 truncate leading-tight">${v.name}</div>
+        <div class="text-[11.5px] font-medium text-surface-800 truncate leading-tight">${escapeHtml(v.name)}</div>
         <div class="text-[9px] text-surface-400 mt-0.5">${(v.asr_count || 0) + ' ' + t('word_sentences_unit')} · ${(v.para_count || 0) + ' ' + t('word_paragraphs')}</div>
       </div>
     </div>`;
@@ -2525,52 +2481,36 @@ async function selectDashboardVideo(videoId, itemEl) {
   let detail = null;
   try {
     const resp = await fetch(`/api/corpus/detail/${videoId}`);
-    if (resp.ok) {
-      detail = await resp.json();
-    } else {
-      throw new Error('API not available');
-    }
+    if (!resp.ok) throw new Error('API not available');
+    detail = await resp.json();
   } catch (e) {
-    console.log(`⚠ /api/corpus/detail/${videoId} 不可用，使用模拟数据`);
-    detail = DASHBOARD_MOCK_DETAIL[videoId] || { asr: [], paragraphs: [] };
+    // 绝不用假数据顶替：编辑器里显示错误占位，禁止在幻觉数据上编辑保存
+    showToast(t('toast_api_detail_fail'));
+    asrEl.innerText = t('toast_api_detail_fail');
+    paraEl.innerText = t('toast_api_detail_fail');
+    return;
   }
-  // Render ASR JSON — handle both mock (detail.asr) and real API (paragraphs[].sentences[])
-  let asrData;
-  if (detail.asr) {
-    asrData = detail.asr;
-  } else if (detail.asr_sentences) {
-    asrData = detail.asr_sentences;
-  } else {
-    // Real API: flatten sentences from nested paragraphs
-    asrData = [];
-    const paragraphs = detail.paragraphs || [];
-    for (const para of paragraphs) {
-      for (const sent of (para.sentences || [])) {
-        asrData.push({
-          sentence_index: sent.sentence_index,
-          start_time: round2(sent.start_time),
-          end_time: round2(sent.end_time),
-          text: sent.text
-        });
-      }
+  // Render ASR JSON — flatten sentences from the API's nested paragraphs
+  const asrData = [];
+  for (const para of (detail.paragraphs || [])) {
+    for (const sent of (para.sentences || [])) {
+      asrData.push({
+        sentence_index: sent.sentence_index,
+        start_time: round2(sent.start_time),
+        end_time: round2(sent.end_time),
+        text: sent.text
+      });
     }
   }
   asrEl.innerText = JSON.stringify(asrData, null, 2);
 
   // Render Paragraphs JSON — strip nested sentences/id for clean editable view
-  let paraData;
-  if (detail.paragraphs) {
-    paraData = detail.paragraphs.map(p => ({
-      paragraph_index: p.paragraph_index,
-      start_time: round2(p.start_time),
-      end_time: round2(p.end_time),
-      text: p.text
-    }));
-  } else if (detail.corpus_paragraphs) {
-    paraData = detail.corpus_paragraphs;
-  } else {
-    paraData = [];
-  }
+  const paraData = (detail.paragraphs || []).map(p => ({
+    paragraph_index: p.paragraph_index,
+    start_time: round2(p.start_time),
+    end_time: round2(p.end_time),
+    text: p.text
+  }));
   paraEl.innerText = JSON.stringify(paraData, null, 2);
 }
 
@@ -3356,7 +3296,6 @@ async function loadConfig() {
     toggleWhisperXOptions();
 
     // Populate LLM controls
-    setCheckboxValue('llm-semantic-refine', cfg.llm_semantic_refine);
     setSelectValue('llm-merge-mode', cfg.llm_merge_mode || 'llm');
     setSelectValue('llm-embedding-model', cfg.llm_embedding_model || 'paraphrase-multilingual-MiniLM-L12-v2');
     setSelectValue('llm-embedding-strategy', cfg.llm_embedding_strategy || 'stddev');
@@ -3548,7 +3487,7 @@ function editPromptSidebar() {
       <span class="font-semibold text-surface-700 text-sm">${t('prompt_editor_title')}</span>
       <button class="text-surface-400 hover:text-surface-600 text-lg leading-none" id="modal-close">&times;</button>
     </div>
-    <textarea rows="12" class="w-full border border-gray-200 rounded-lg px-3 py-2.5 text-[11px] bg-white font-mono resize-none leading-relaxed" id="modal-prompt">${current}</textarea>
+    <textarea rows="12" class="w-full border border-gray-200 rounded-lg px-3 py-2.5 text-[11px] bg-white font-mono resize-none leading-relaxed" id="modal-prompt">${escapeHtml(current)}</textarea>
     <div class="flex justify-end gap-2 mt-3">
       <button class="text-xs px-4 py-1.5 border border-gray-200 rounded-lg text-surface-500 hover:bg-gray-50 transition-colors" id="modal-cancel">${t('prompt_editor_cancel')}</button>
       <button class="text-xs px-4 py-1.5 bg-green-500 text-white rounded-lg hover:bg-green-600 transition-colors font-medium" id="modal-save">${t('prompt_editor_save')}</button>
@@ -3751,18 +3690,21 @@ if (document.readyState !== 'loading') {
       consoleLines.innerHTML = '';
       firstEvent = false;
     }
+    // message 必须转义：错误日志携带 Python traceback（"<module>" 会被当
+    // HTML 标签吞掉），文件名等内容也可能包含用户可控的标记。
     var cssClass = CLASS_MAP[category] || 'dim';
+    var safeMsg = escapeHtml(message);
     var line = document.createElement('div');
     line.innerHTML =
       '<span class="dim">[' + timestamp + ']</span> ' +
       '<span class="' + cssClass + '">' + category + '</span>  ' +
-      message;
+      safeMsg;
     consoleLines.appendChild(line);
     consoleLines.scrollTop = consoleLines.scrollHeight;
     // Mirror the latest line into the collapsed handle bar
     var latest = document.getElementById('console-latest');
     if (latest) {
-      latest.innerHTML = '<span class="' + cssClass + '">' + category + '</span> ' + message;
+      latest.innerHTML = '<span class="' + cssClass + '">' + category + '</span> ' + safeMsg;
     }
   }
 
