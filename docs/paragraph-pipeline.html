@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CorpusForge · How a Paragraph Is Born (one-figure)</title>
+<style>
+  :root{
+    --ink:#1e293b; --sub:#64748b; --line:#cbd5e1;
+    --ffmpeg:#0ea5e9; --asr:#8b5cf6; --merge:#ec4899; --persist:#10b981; --para:#059669;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    font-family:"Segoe UI",-apple-system,"Helvetica Neue",Arial,"Noto Sans SC",sans-serif;
+    color:var(--ink); min-height:100vh; display:grid; place-items:center; padding:20px;
+    background:
+      radial-gradient(900px 500px at 8% -8%, #e0f2fe 0%, transparent 55%),
+      radial-gradient(800px 460px at 108% 0%, #fae8ff 0%, transparent 52%), #eef2f7;
+  }
+  /* ===== the single figure ===== */
+  .poster{
+    width:1252px; height:654px; display:flex; flex-direction:column;
+    background:#fff; border:3px solid #1e293b; border-radius:6px; overflow:hidden;
+    box-shadow:8px 8px 0 0 rgba(30,41,59,.18); position:relative;
+  }
+  /* header */
+  .hd{background:#fff; color:#1e293b; padding:16px 26px; display:flex; align-items:center;
+    gap:18px; border-bottom:2px solid #1e293b}
+  .hd .t h1{font-size:1.35rem;font-weight:800;letter-spacing:-.3px}
+  .hd .t h1 span{color:#6366f1}
+  .hd .t p{font-size:.76rem;color:#64748b;margin-top:1px}
+  .hd .stack{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;max-width:360px;justify-content:flex-end}
+  .hd .stack b{font-size:.64rem;font-weight:600;background:#f1f5f9;color:#475569;
+    border:1px solid #e2e8f0;padding:3px 9px;border-radius:999px}
+
+  .body{padding:20px 24px; flex:1; display:flex; flex-direction:column; justify-content:space-between}
+
+  /* ===== pipeline ribbon ===== */
+  .ribbon{display:flex;align-items:stretch;gap:0;margin-bottom:4px}
+  .node{flex:1;position:relative;text-align:center;padding:2px 6px}
+  .node .box{border-radius:13px;padding:12px 6px 11px;color:#fff;box-shadow:0 6px 14px -8px rgba(0,0,0,.5)}
+  .node .ic{font-size:1.45rem;line-height:1}
+  .node .nm{font-size:.8rem;font-weight:800;margin-top:3px}
+  .node .pg{font-size:.6rem;opacity:.9;font-weight:600;margin-top:2px}
+  .node .morph{font-size:.64rem;color:var(--sub);margin-top:8px;line-height:1.4}
+  .node .morph b{color:#334155}
+  .node:not(:last-child) .box::after{
+    content:"›"; position:absolute; right:-7px; top:30px; z-index:5;
+    font-size:1.5rem; font-weight:900; color:#94a3b8; text-shadow:0 1px 0 #fff}
+  .n-up .box{background:#64748b} .n-ff .box{background:var(--ffmpeg)}
+  .n-asr .box{background:var(--asr)} .n-mg .box{background:var(--merge)}
+  .n-ps .box{background:var(--persist)} .n-pa .box{background:var(--para)}
+
+  /* ===== detail zone: 2 big columns ===== */
+  .zone{display:grid;grid-template-columns:1fr 1.35fr;gap:14px;margin-top:14px;flex:1}
+  .panel{border:1.5px solid #e5e9f0;border-radius:15px;padding:12px 14px;background:#fbfcfe;
+    display:flex;flex-direction:column}
+  .panel .cards{flex:1;align-content:space-between}
+  .panel>.ph{font-size:.82rem;font-weight:800;display:flex;align-items:center;gap:7px;margin-bottom:8px}
+  .panel>.ph .pin{font-size:.6rem;color:#fff;padding:2px 8px;border-radius:6px}
+  .cards{display:grid;gap:8px}
+  .asr .cards{grid-template-columns:1fr 1fr}
+  .mg .cards{grid-template-columns:1fr 1fr 1fr}
+  .mini{border-radius:11px;padding:8px 9px;background:#fff;border:1px solid #eceef4;
+    border-top:3px solid var(--c,#94a3b8)}
+  .mini h4{font-size:.72rem;font-weight:800;display:flex;align-items:center;gap:4px}
+  .mini h4 em{font-style:normal;font-size:.55rem;font-weight:700;color:#fff;background:var(--c);
+    padding:1px 5px;border-radius:5px;margin-left:auto}
+  .mini ul{list-style:none;margin-top:4px}
+  .mini li{font-size:.67rem;color:#475569;line-height:1.5;padding-left:10px;position:relative;margin-top:4px}
+  .mini li::before{content:"▪";position:absolute;left:0;color:var(--c)}
+  .cmd{grid-column:1/-1;background:#0f172a;color:#e2e8f0;border-radius:9px;padding:6px 9px;
+    font-family:"Cascadia Code",Consolas,monospace;font-size:.63rem;white-space:pre-wrap}
+  .cmd .f{color:#7dd3fc}.cmd .c{color:#64748b}
+
+  /* similarity mini */
+  .simrow{grid-column:1/-1;display:flex;gap:10px;align-items:center;background:#fdf2f8;
+    border:1px solid #fbcfe8;border-radius:10px;padding:6px 9px;margin-top:2px}
+  .simrow svg{flex:0 0 210px}
+  .simrow .cap{font-size:.63rem;color:#9d174d;line-height:1.35}
+  .simrow .cap b{color:#831843}
+
+  code.k{background:#eef2f7;border:1px solid #e2e8f0;border-radius:4px;padding:0 4px;
+    font-family:Consolas,monospace;font-size:.9em;color:#334155}
+  .cite{font-size:.62em;vertical-align:super;color:#4f46e5;font-weight:800;text-decoration:none;
+    background:#eef2ff;border-radius:4px;padding:0 3px}
+
+  /* ===== references strip ===== */
+  .refs{margin-top:13px;border-top:1.5px dashed #dbe0ea;padding-top:9px}
+  .refs .rh{font-size:.72rem;font-weight:800;margin-bottom:5px;color:#334155}
+  .refs .rh span{font-weight:500;color:var(--sub);font-size:.66rem}
+  .rgrid{columns:3;column-gap:20px;font-size:.6rem;color:var(--sub);line-height:1.4}
+  .rgrid p{break-inside:avoid;margin-bottom:3px}
+  .rgrid b{color:#4f46e5;font-family:monospace}
+  .rgrid i{color:#334155;font-style:normal;font-weight:600}
+  .foot{margin-top:9px;font-size:.6rem;color:#94a3b8;text-align:center}
+  @media print{body{background:#fff}.poster{box-shadow:none}}
+</style>
+</head>
+<body>
+<div class="poster">
+
+  <!-- header -->
+  <div class="hd">
+    <div class="ic" style="font-size:1.9rem">🎬→📝</div>
+    <div class="t">
+      <h1>How a <span>Paragraph</span> Is Born · CorpusForge Pipeline</h1>
+      <p>From a raw lecture video to one semantically-coherent, editable paragraph — every method cited.</p>
+    </div>
+    <div class="stack">
+      <b>FFmpeg</b><b>WhisperX</b><b>Faster-Whisper</b><b>Ollama · Qwen2.5</b><b>Sentence-Transformers</b><b>FastAPI worker</b>
+    </div>
+  </div>
+
+  <div class="body">
+
+    <!-- pipeline ribbon -->
+    <div class="ribbon">
+      <div class="node n-up"><div class="box"><div class="ic">⬆️</div><div class="nm">Upload</div><div class="pg">pending</div></div>
+        <div class="morph"><b>Video</b><br>.mp4</div></div>
+      <div class="node n-ff"><div class="box"><div class="ic">🔊</div><div class="nm">FFmpeg</div><div class="pg">0 → 20%</div></div>
+        <div class="morph"><b>WAV</b><br>mono·16kHz</div></div>
+      <div class="node n-asr"><div class="box"><div class="ic">🎙️</div><div class="nm">ASR</div><div class="pg">20 → 70%</div></div>
+        <div class="morph"><b>ASR Sentences</b><br>timestamped rows</div></div>
+      <div class="node n-mg"><div class="box"><div class="ic">🧠</div><div class="nm">Merge</div><div class="pg">70 → 100%</div></div>
+        <div class="morph"><b>Groups</b><br>by semantics</div></div>
+      <div class="node n-ps"><div class="box"><div class="ic">💾</div><div class="nm">Persist</div><div class="pg">status=done</div></div>
+        <div class="morph"><b>corpus_paragraphs</b><br>+ backfill id</div></div>
+      <div class="node n-pa"><div class="box"><div class="ic">📝</div><div class="nm">Paragraph</div><div class="pg">editable</div></div>
+        <div class="morph"><b>Result</b><br>1 row · N sents</div></div>
+    </div>
+
+    <!-- detail zone -->
+    <div class="zone">
+
+      <!-- ASR panel -->
+      <div class="panel asr">
+        <div class="ph">🎙️ ASR Transcription — dual engine
+          <span class="pin" style="background:var(--asr)">→ asr_sentences</span></div>
+        <div class="cmd"><span class="c"># stage 1 · audio → 16kHz mono wav</span>
+ffmpeg -y -i in.mp4 <span class="f">-vn -ac 1 -ar 16000</span> out.wav</div>
+        <div class="cards">
+          <div class="mini" style="--c:#8b5cf6">
+            <h4>WhisperX <em>default</em></h4>
+            <ul>
+              <li>VAD pre-seg + batched inference</li>
+              <li>opt. wav2vec2 word-align</li>
+              <li>word-gap split → full-sentence merge (<code class="k">.!?</code>)</li>
+              <li>CJK-aware join (zh/ja/ko)</li>
+            </ul>
+          </div>
+          <div class="mini" style="--c:#a78bfa">
+            <h4>Faster-Whisper</h4>
+            <ul>
+              <li>streaming generator</li>
+              <li>beam=5, opt. VAD filter</li>
+              <li>rep_penalty 1.2 · no-repeat 3</li>
+              <li>punctuation / length split</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <!-- Merge panel -->
+      <div class="panel mg">
+        <div class="ph">🧠 Paragraph Merge — semantic, not mechanical
+          <span class="pin" style="background:var(--merge)">llm_merge_mode</span></div>
+        <div class="cards">
+          <div class="mini" style="--c:#ec4899">
+            <h4>① LLM · MIU <em>default</em></h4>
+            <ul>
+              <li>Qwen2.5-14B @ temp 0</li>
+              <li>per-sentence Minimal Idea Unit test</li>
+              <li>returns break-point JSON</li>
+              <li>100% sentence coverage</li>
+            </ul>
+          </div>
+          <div class="mini" style="--c:#db2777">
+            <h4>② Embedding</h4>
+            <ul>
+              <li>SBERT: MiniLM/MPNet/BGE-M3/E5</li>
+              <li>cosine sim of adjacent pairs</li>
+              <li>stddev drop</li>
+              <li>valley depth detection</li>
+            </ul>
+          </div>
+          <div class="mini" style="--c:#be185d">
+            <h4>③ Hybrid</h4>
+            <ul>
+              <li>LLM coarse cut</li>
+              <li>+ embedding refine</li>
+              <li>score=(1−sim)·.6+gap·.4</li>
+              <li>thr = mean + 0.5σ</li>
+            </ul>
+          </div>
+          <!-- similarity illustration -->
+          <div class="simrow">
+            <svg viewBox="0 0 210 74" xmlns="http://www.w3.org/2000/svg">
+              <line x1="14" y1="6" x2="14" y2="62" stroke="#f9a8d4" stroke-width="1.2"/>
+              <line x1="14" y1="62" x2="204" y2="62" stroke="#f9a8d4" stroke-width="1.2"/>
+              <text x="2" y="12" font-size="6" fill="#9d174d">sim</text>
+              <polyline points="14,22 42,18 70,26 98,54 126,24 154,20 182,56 204,28"
+                fill="none" stroke="#db2777" stroke-width="2"/>
+              <circle cx="98" cy="54" r="3.5" fill="#fff" stroke="#be185d" stroke-width="2"/>
+              <circle cx="182" cy="56" r="3.5" fill="#fff" stroke="#be185d" stroke-width="2"/>
+              <text x="82" y="72" font-size="6" fill="#be185d">✂ split</text>
+              <text x="166" y="72" font-size="6" fill="#be185d">✂ split</text>
+            </svg>
+            <div class="cap"><b>Similarity valleys = paragraph boundaries.</b> Each dip where adjacent
+              sentences stop matching marks a topic shift — shown in the editor as green/yellow/red
+              <code class="k">gap_similarity</code> badges.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+</body>
+</html>

@@ -10,33 +10,35 @@ __pycache__/
 .vscode/
 .idea/
 
-# SQLite database (runtime-generated, contains user data)
+# SQLite database (runtime-generated, contains user data).
+# The real DB lives outside the repo at ../00-data/corpus.db; anything
+# matching *.db inside the repo is a stray artifact.
 *.db
 
 # Runtime artifacts
 .server.pid
 
 # Temporary audio files (ASR intermediates)
-tmp/*.wav
-tmp_test/*.wav
+tmp/
+tmp_test/
 
-# Video source files (large binaries)
-../00-data/uploadvideo/*.mp4
+# NOTE: video/database data lives in ../00-data/ — OUTSIDE the repo root,
+# so it can never be committed and needs no ignore rules here.
+# (Former "../00-data/..." patterns were no-ops: gitignore cannot match
+# paths above the repository root.)
 
-# Test artifacts (databases, uploaded files)
-../00-data/corpus_test.db*
-../00-data/uploadvideo_test/
+# Legacy upload directory from before the ../00-data/ migration — still
+# holds large .mp4 leftovers on some machines; never commit them.
+videos/
 
 # Claude local settings (user-specific, not project-shared)
 .claude/settings.local.json
-CLAUDE.md
-CONTEXT.md
 
-# Internal design docs & issue drafts
-docs/
-.scratch/
+# Scratch drafts stay local, but the completed issue records are published:
+# README links to .scratch/corpus/issues/ as the project's build log.
+.scratch/*
+!.scratch/corpus/
 
 # OS
 .DS_Store
 Thumbs.db
-videos/
