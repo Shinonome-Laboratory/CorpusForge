@@ -257,12 +257,13 @@
 .course-card .course-actions { opacity: 0; transition: opacity 0.15s ease; }
 .course-card:hover .course-actions { opacity: 1; }
 
-/* Video row inside a course card */
+/* Video row inside a course card — whole row is a click target */
 .course-video-row {
   display: flex; align-items: center; gap: 8px;
   padding: 4px 8px; border-radius: 6px;
   font-size: 11.5px; color: #334155;
   transition: background 0.12s ease;
+  cursor: pointer;
 }
 .course-video-row:hover { background: #f8fafc; }
 .course-video-row.selected { background: #eef2ff; }
@@ -907,6 +908,7 @@ const I18N = {
     assign_to_unassigned: "— 移出课程（未分类）—",
     toast_assign_ok: "✓ 已指派 {n} 个视频",
     toast_assign_fail: "⚠ 指派失败",
+    select_all_title: "全选 / 取消全选（Shift+点击可区间多选）",
     // upload attribution
     upload_attr_title: "上传归属（可选）",
     upload_attr_teacher: "教师",
@@ -1096,6 +1098,7 @@ const I18N = {
     assign_to_unassigned: "— Remove from course (unassigned) —",
     toast_assign_ok: "✓ Assigned {n} video(s)",
     toast_assign_fail: "⚠ Assignment failed",
+    select_all_title: "Select / deselect all (Shift+click for range)",
     // upload attribution
     upload_attr_title: "Attribution (optional)",
     upload_attr_teacher: "Teacher",
@@ -1285,6 +1288,7 @@ const I18N = {
     assign_to_unassigned: "— 科目から外す（未分類）—",
     toast_assign_ok: "✓ {n} 件の動画を割り当てました",
     toast_assign_fail: "⚠ 割り当てに失敗しました",
+    select_all_title: "すべて選択／解除（Shift+クリックで範囲選択）",
     // upload attribution
     upload_attr_title: "アップロード先（任意）",
     upload_attr_teacher: "教員",
@@ -2887,8 +2891,21 @@ function renderCourseCard(course, presetVideos) {
   const card = document.createElement('div');
   card.className = 'course-card p-3' + (course ? '' : ' unassigned');
 
+  const videos = presetVideos ||
+    (course ? teacherVideoList.filter(v => v.course_id === course.id) : []);
+
   const head = document.createElement('div');
   head.className = 'flex items-center gap-2 mb-2';
+
+  // 快速多选：卡片级全选框（三态 —— 全选√ / 部分选中 indeterminate）
+  let headerCb = null;
+  if (videos.length > 0) {
+    headerCb = document.createElement('input');
+    headerCb.type = 'checkbox';
+    headerCb.className = 'w-3 h-3 accent-accent-500 shrink-0';
+    headerCb.title = t('select_all_title');
+    head.appendChild(headerCb);
+  }
 
   const title = document.createElement('span');
   title.className = 'text-[12.5px] font-medium text-surface-800';
@@ -2903,9 +2920,6 @@ function renderCourseCard(course, presetVideos) {
   }
 
   head.appendChild(Object.assign(document.createElement('span'), { className: 'flex-1' }));
-
-  const videos = presetVideos ||
-    (course ? teacherVideoList.filter(v => v.course_id === course.id) : []);
 
   const meta = document.createElement('span');
   meta.className = 'text-[9px] text-surface-400 tabular-nums';
@@ -2945,9 +2959,55 @@ function renderCourseCard(course, presetVideos) {
     return card;
   }
 
+  // ── Video rows: 整行可点选 + Shift 区间多选 + 表头全选 ──
   const rows = document.createElement('div');
   rows.className = 'space-y-0.5';
-  videos.forEach(function(v) {
+  const rowRefs = [];          // 视觉顺序 → { cb, row, video }
+  let lastClickedIdx = null;   // Shift 区间选择的锚点
+
+  function setRowChecked(idx, on) {
+    const ref = rowRefs[idx];
+    if (!ref) return;
+    ref.cb.checked = on;
+    if (on) selectedVideoIds.add(ref.video.id);
+    else selectedVideoIds.delete(ref.video.id);
+    ref.row.classList.toggle('selected', on);
+  }
+
+  function syncHeaderCheckbox() {
+    if (!headerCb) return;
+    const n = rowRefs.filter(r => r.cb.checked).length;
+    headerCb.checked = n > 0 && n === rowRefs.length;
+    headerCb.indeterminate = n > 0 && n < rowRefs.length;
+  }
+
+  // forceState: 复选框原生点击已翻转 → 传新值；整行点击 → 传 null 取反
+  function handleRowToggle(idx, shiftKey, forceState) {
+    const on = forceState != null ? forceState : !rowRefs[idx].cb.checked;
+    if (shiftKey && lastClickedIdx != null) {
+      const lo = Math.min(lastClickedIdx, idx);
+      const hi = Math.max(lastClickedIdx, idx);
+      for (let i = lo; i <= hi; i++) setRowChecked(i, on);
+    } else {
+      setRowChecked(idx, on);
+    }
+    lastClickedIdx = idx;
+    syncHeaderCheckbox();
+    syncAssignBar();
+  }
+
+  if (headerCb) {
+    headerCb.addEventListener('click', function(e) {
+      e.stopPropagation();
+      const on = headerCb.checked;   // 原生点击后的新状态（indeterminate → checked）
+      for (let i = 0; i < rowRefs.length; i++) setRowChecked(i, on);
+      lastClickedIdx = null;
+      syncHeaderCheckbox();
+      syncAssignBar();
+    });
+  }
+
+  videos.forEach(function(v, idx) {
     const row = document.createElement('div');
     row.className = 'course-video-row' + (selectedVideoIds.has(v.id) ? ' selected' : '');
 
@@ -2955,11 +3015,9 @@ function renderCourseCard(course, presetVideos) {
     cb.type = 'checkbox';
     cb.className = 'w-3 h-3 accent-accent-500 shrink-0';
     cb.checked = selectedVideoIds.has(v.id);
-    cb.addEventListener('change', function() {
-      if (cb.checked) selectedVideoIds.add(v.id);
-      else selectedVideoIds.delete(v.id);
-      row.classList.toggle('selected', cb.checked);
-      syncAssignBar();
+    cb.addEventListener('click', function(e) {
+      e.stopPropagation();   // 行 handler 会二次翻转，拦掉
+      handleRowToggle(idx, e.shiftKey, cb.checked);
     });
 
     const dot = document.createElement('span');
@@ -2978,8 +3036,22 @@ function renderCourseCard(course, presetVideos) {
     row.appendChild(dot);
     row.appendChild(nameEl);
     row.appendChild(stat);
+
+    // 整行都是点击目标 —— 比 12px 的复选框快得多
+    row.addEventListener('click', function(e) {
+      handleRowToggle(idx, e.shiftKey, null);
+    });
+    // Shift 点击时不要拖出文本选区
+    row.addEventListener('mousedown', function(e) {
+      if (e.shiftKey) e.preventDefault();
+    });
+
+    rowRefs.push({ cb: cb, row: row, video: v });
     rows.appendChild(row);
   });
+
+  // 重渲染后恢复表头三态（勾选状态在 selectedVideoIds 里跨渲染保留）
+  syncHeaderCheckbox();
   card.appendChild(rows);
   return card;
 }
