@@ -446,16 +446,20 @@ const SCHEMA = {
   },
 };
 
-const CONFIG_DEFAULTS = [
-  ['asr_model_size',    'medium'],
-  ['asr_device',        'auto'],
-  ['asr_language',      'auto'],
-  ['llm_endpoint',      'http://localhost:11434'],
-  ['llm_model',         'qwen2.5:14b-instruct'],
-  ['llm_temperature',   '0.0'],
-  ['llm_prompt',        'Below is a spoken transcript split into ASR sentences.  Your ONLY\ntask is to merge consecutive sentences that belong to the SAME\nMinimal Idea Unit (MIU).\n\nAn MIU is the smallest stretch of speech that expresses one complete,\nself-contained thought.  Key signals that two consecutive sentences\nbelong to the SAME MIU (do NOT split between them):\n- Sentence A is a fragment or false start completed by sentence B.\n  Example: \"So back in the days\\u2026\" + \"each vendor had their own\\u2026\"\n- Sentence A introduces a concept, B defines or elaborates it.\n  Example: \"That\'s the presentation layer.\" + \"It makes sure both\n  sides can read each other\'s data.\"\n- Sentence A asks a question, B answers it.\n- Sentence A ends with a conjunction or hesitation (and, but, so, um)\n  and B continues the same thought.\n\nStart a NEW MIU when the speaker clearly moves to a different point.\n\nList the sentence_index where each new MIU BEGINS.\nAlways include 1 as the first MIU.\n\nOutput ONLY a JSON array of integers. No other text.\nExample: [1, 4, 7, 12, 18] means 5 MIUs start at sentences 1,4,7,12,18.\n\nASR sentences:'],
-  ['video_storage_path', '../00-data/uploadvideo/'],
-];
+// Config defaults come from the backend (single source of truth in
+// database.py) — a hardcoded copy here had silently drifted to 7 stale keys.
+// Empty until fetched; stays empty in file-only mode (no backend).
+let configDefaults = [];
+
+async function loadConfigDefaults() {
+  try {
+    const resp = await fetch('api/corpus/config-defaults');
+    if (!resp.ok) return;
+    const data = await resp.json();
+    configDefaults = data.defaults || [];
+    renderConfigDefaults();
+  } catch (e) { /* file-only mode — leave the placeholder */ }
+}
 
 // The schema currently shown in the sidebar.
 // Before a DB is loaded → the static SCHEMA above (preview of the canonical tables).
@@ -546,14 +550,25 @@ function renderSchema() {
   }
   container.innerHTML = html;
 
-  // Config defaults
+  renderConfigDefaults();
+}
+
+// ═══ Render config defaults card (data fetched from the backend) ═══
+function renderConfigDefaults() {
   const cfgCard = document.getElementById('config-card');
-  cfgCard.innerHTML = CONFIG_DEFAULTS.map(([k, v]) =>
-    `<div class="kv"><span class="key">${k}</span><span class="val">${v.length > 60 ? v.slice(0,60)+'…' : v}</span></div>`
-  ).join('');
+  if (!cfgCard) return;
+  if (!configDefaults.length) {
+    cfgCard.innerHTML = '<div class="kv"><span class="val">默认值需连接后端 (api/corpus/config-defaults)</span></div>';
+    return;
+  }
+  cfgCard.innerHTML = configDefaults.map(([k, v]) => {
+    const shown = v.length > 60 ? v.slice(0, 60) + '…' : v;
+    return `<div class="kv"><span class="key">${escapeHtml(k)}</span><span class="val">${escapeHtml(shown)}</span></div>`;
+  }).join('');
 }
 
 renderSchema();
+loadConfigDefaults();
 
 // ═══ SQL.js ═══
 let db = null;

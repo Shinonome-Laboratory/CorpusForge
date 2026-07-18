@@ -74,6 +74,19 @@ def test_get_config_returns_all_defaults(client):
     assert len(data) == len(expected), f"Expected exactly {len(expected)} keys, got {len(data)}"
 
 
+def test_config_defaults_endpoint_matches_database_module(client):
+    """GET /api/corpus/config-defaults mirrors database.CONFIG_DEFAULTS exactly.
+
+    db-viewer renders this instead of keeping a local copy — the old
+    hardcoded frontend copy had drifted to 7 stale keys, so the endpoint
+    must always be byte-identical to the single source of truth.
+    """
+    resp = client.get("/api/corpus/config-defaults")
+    assert resp.status_code == 200
+    served = resp.json()["defaults"]
+    assert [tuple(pair) for pair in served] == list(CONFIG_DEFAULTS)
+
+
 # ---------------------------------------------------------------------------
 # PUT /api/corpus/config — batch UPSERT
 # ---------------------------------------------------------------------------

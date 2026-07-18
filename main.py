@@ -35,7 +35,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 
 import mimetypes
 
-from database import get_db, init_db
+from database import CONFIG_DEFAULTS, get_db, init_db
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("CORPUS_DB_PATH", PROJECT_ROOT / "../00-data/corpus.db"))
@@ -2684,6 +2684,17 @@ async def assign_videos(payload: dict):
 async def get_db_path():
     """Return the absolute filesystem path of the SQLite database."""
     return {"absolute_path": str(DB_PATH.resolve())}
+
+
+@app.get("/api/corpus/config-defaults")
+async def get_config_defaults():
+    """Serve the canonical config defaults from database.py.
+
+    db-viewer renders these in its sidebar; serving them from the single
+    source of truth means no frontend copy can silently go stale (the old
+    hardcoded copy had drifted to 7 keys with an outdated prompt).
+    """
+    return {"defaults": [[k, v] for k, v in CONFIG_DEFAULTS]}
 
 
 @app.get("/api/corpus/db-schema")
